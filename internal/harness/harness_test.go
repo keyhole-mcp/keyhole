@@ -210,3 +210,27 @@ func TestWriteFileAtomicFollowsSymlink(t *testing.T) {
 		t.Fatalf("target %q", b)
 	}
 }
+
+func TestTrackedAndIgnoredDoesNotAppend(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	initRepo(t, dir)
+	os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{}"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n"), 0o644)
+	cmd := exec.Command("git", "-C", dir, "add", "-f", ".mcp.json")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for i := 0; i < 3; i++ {
+		changed, err := harness.EnsureGitignored(dir, ".mcp.json")
+		if changed || !errors.Is(err, harness.ErrTracked) {
+			t.Fatalf("call %d: changed=%v err=%v", i, changed, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != "/.mcp.json\n" {
+		t.Fatalf("got %q", b)
+	}
+}

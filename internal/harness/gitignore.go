@@ -72,7 +72,7 @@ func runGit(projectDir string, args ...string) (code int, skip bool, err error) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, git, append([]string{"-C", projectDir}, args...)...)
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_DIR=") && !strings.HasPrefix(kv, "GIT_WORK_TREE=") {
+		if !isRepoEnv(kv) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
@@ -98,7 +98,7 @@ func runGit(projectDir string, args ...string) (code int, skip bool, err error) 
 // gitIgnored asks git whether relPath is ignored; known is false when git
 // cannot answer (missing, not a repository).
 func gitIgnored(projectDir, relPath string) (ignored, known bool, err error) {
-	code, skip, err := runGit(projectDir, "check-ignore", "-q", "--", relPath)
+	code, skip, err := runGit(projectDir, "check-ignore", "-q", "--no-index", "--", relPath)
 	if err != nil || skip {
 		return false, false, err
 	}
@@ -113,4 +113,15 @@ func gitTracked(projectDir, relPath string) (tracked, known bool, err error) {
 		return false, false, err
 	}
 	return code == 0, true, nil
+}
+
+// isRepoEnv reports whether kv is an environment variable that redirects git
+// to another repository.
+func isRepoEnv(kv string) bool {
+	for _, p := range []string{"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_COMMON_DIR=", "GIT_PREFIX="} {
+		if strings.HasPrefix(kv, p) {
+			return true
+		}
+	}
+	return false
 }
