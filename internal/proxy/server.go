@@ -27,6 +27,7 @@ type Endpoint struct {
 
 	now        func() time.Time // expiry clock for parked calls
 	afterBegin func()           // test hook
+	beforeEnd  func()           // test hook
 
 	ctx    context.Context // lives until Close; parent of background work
 	cancel context.CancelFunc

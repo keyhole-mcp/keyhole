@@ -461,6 +461,11 @@ func TestElicitationAmbiguousDeclined(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 	ep.SetAfterBegin(func() { wg.Done(); wg.Wait() })
+	// Both stay in flight until both upstream calls have returned, so each
+	// elicitation sees two calls in flight.
+	var ended sync.WaitGroup
+	ended.Add(2)
+	ep.SetBeforeEnd(func() { ended.Done(); ended.Wait() })
 	var asked atomic.Int32
 	cs := connect(t, ep, &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		asked.Add(1)

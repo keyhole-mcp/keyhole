@@ -127,6 +127,9 @@ func (e *Endpoint) start(ctx context.Context, r request) (*call, error) {
 	go func() {
 		defer e.wg.Done()
 		res, err := r.up(callCtx, b.Session(), tok)
+		if e.beforeEnd != nil {
+			e.beforeEnd()
+		}
 		inf.End(id)
 		if tok != "" {
 			inf.UnregisterProgress(tok)
