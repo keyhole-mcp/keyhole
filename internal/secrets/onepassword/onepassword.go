@@ -87,6 +87,11 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 		}
 		l.denied = nil
 	}
+	// A caller cancelled while it waited (for example behind an open prompt)
+	// must not open a prompt nobody waits for.
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	var token string
 	if l.cfg.Auth == "service-account" {
 		t, err := TokenLookup(ctx, l.cfg.ServiceAccountTokenKeyringAccount)
@@ -113,7 +118,9 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 // rememberDenial reports whether the creation error err is the user's answer
 // to the desktop app's authorization prompt, so it is cached for
 // denialCooldown. A cancelled or timed-out caller is not an answer, and a
-// service account has no prompt to deny.
+// service account has no prompt to deny. ctx is checked when mk returns: a
+// denial given while the request was live is remembered even if the caller
+// cancels afterwards; one that arrives after the request was cancelled is not.
 func (l *lazy) rememberDenial(ctx context.Context, err error) bool {
 	if l.cfg.Auth != "desktop" || ctx.Err() != nil ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

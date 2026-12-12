@@ -180,32 +180,47 @@ func TestFactoryProvidersFlushSharedDenial(t *testing.T) {
 	}
 }
 
+// endingCtx is a context whose Err becomes the given error once end is
+// called, without Done; acquire and rememberDenial only consult Err.
+type endingCtx struct {
+	context.Context
+	mu  sync.Mutex
+	err error
+}
+
+func (c *endingCtx) end(err error) { c.mu.Lock(); c.err = err; c.mu.Unlock() }
+func (c *endingCtx) Err() error    { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
+
 // TestCreationErrorsNotCachedAsDenial: only the user's answer to the desktop
 // app's prompt is remembered. A cancelled or timed-out caller, or a
 // service-account error (there is no prompt to deny), is not.
 func TestCreationErrorsNotCachedAsDenial(t *testing.T) {
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	expired, cancel2 := context.WithDeadline(context.Background(), time.Unix(1, 0))
-	defer cancel2()
 	for _, tc := range []struct {
 		name string
 		auth string
-		ctx  context.Context
+		end  error // when set, the request ends with this error while the prompt is open
 		err  error
 	}{
-		{"ctx cancelled", "desktop", cancelled, errors.New("error initializing client: request canceled")},
-		{"ctx deadline", "desktop", expired, errors.New("error initializing client: request cancelled")},
-		{"wraps Canceled", "desktop", context.Background(), fmt.Errorf("error initializing client: %w", context.Canceled)},
-		{"wraps DeadlineExceeded", "desktop", context.Background(), fmt.Errorf("error initializing client: request cancelled: %w", context.DeadlineExceeded)},
-		{"service account denied", "service-account", context.Background(), errors.New(sdkDenial)},
-		{"service account access denied", "service-account", context.Background(), errors.New("error initializing client: access denied for token")},
+		{"ctx cancelled", "desktop", context.Canceled, errors.New(sdkDenial)},
+		{"ctx deadline", "desktop", context.DeadlineExceeded, errors.New(sdkDenial)},
+		{"wraps Canceled", "desktop", nil, fmt.Errorf("error initializing client: %w", context.Canceled)},
+		{"wraps DeadlineExceeded", "desktop", nil, fmt.Errorf("error initializing client: request cancelled: %w", context.DeadlineExceeded)},
+		{"service account denied", "service-account", nil, errors.New(sdkDenial)},
+		{"service account access denied", "service-account", nil, errors.New("error initializing client: access denied for token")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withTokenLookup(t, func(context.Context, string) (string, error) { return "tok", nil })
 			l, _, n, allow := denyingLazy(tc.err)
 			l.cfg.Auth = tc.auth
-			_, err := l.get(tc.ctx)
+			ctx := &endingCtx{Context: context.Background()}
+			if tc.end != nil {
+				mk := l.mk
+				l.mk = func(c context.Context, cfg config.OnePasswordConfig, tok string) (opAPI, error) {
+					ctx.end(tc.end) // the request ends while the prompt is open
+					return mk(c, cfg, tok)
+				}
+			}
+			_, err := l.get(ctx)
 			if err == nil {
 				t.Fatal("want error")
 			}
@@ -248,5 +263,49 @@ func TestConcurrentCallsAtCooldownEndPromptOnce(t *testing.T) {
 	wg.Wait()
 	if n.Load() != 2 {
 		t.Fatalf("client created %d times, want 2 (one new prompt)", n.Load())
+	}
+}
+
+// TestCancelledWaitersDoNotPrompt: lookups queued behind an open
+// authorization prompt whose requests are cancelled before the user denies
+// create no client of their own, so one Deny is one prompt.
+func TestCancelledWaitersDoNotPrompt(t *testing.T) {
+	var n atomic.Int32
+	opened := make(chan struct{})
+	answer := make(chan struct{})
+	l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, func(context.Context, config.OnePasswordConfig, string) (opAPI, error) {
+		if n.Add(1) == 1 {
+			close(opened)
+			<-answer // the prompt stays open until the user answers
+		}
+		return nil, errors.New(sdkDenial)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); _, _ = l.get(ctx) }()
+	<-opened
+	const waiters = 10
+	errs := make(chan error, waiters)
+	for range waiters {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := l.get(ctx)
+			errs <- err
+		}()
+	}
+	time.Sleep(20 * time.Millisecond) // let the waiters queue behind the prompt
+	cancel()                          // the MCP client gives up on every request
+	close(answer)                     // then the user clicks Deny
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("waiter error = %v, want context.Canceled", err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Fatalf("client created %d times, want 1 (one prompt)", n.Load())
 	}
 }
