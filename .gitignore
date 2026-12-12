@@ -7,3 +7,5 @@ dist/
 node_modules/
 .pnpm-store/
 .claude/settings.local.json
+/keyhole_*.tar.gz
+/keyhole_*.tar.gz.sha256
