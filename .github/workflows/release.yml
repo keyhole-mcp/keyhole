@@ -47,7 +47,10 @@ jobs:
 
   build:
     needs: release
-    if: needs.release.outputs.published == 'true'
+    # The version output is written only in semantic-release's success step,
+    # after the tag and GitHub Release exist; build even if a later success
+    # plugin (github comments) fails the release job.
+    if: ${{ !cancelled() && needs.release.outputs.published == 'true' }}
     permissions:
       contents: write
     strategy:
@@ -67,6 +70,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build and package
         env:
           CGO_ENABLED: "1"
