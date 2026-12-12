@@ -133,6 +133,13 @@ func permanentError(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+	// The user answered 1Password's own authorization prompt: retrying would
+	// prompt again at once.
+	for _, m := range userDenialMarkers {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
 	for _, m := range transientMarkers {
 		if strings.Contains(msg, m) {
 			return false
@@ -147,6 +154,8 @@ func permanentError(err error) bool {
 }
 
 var (
+	// userDenialMarkers win over everything else.
+	userDenialMarkers = []string{"denied", "declined", "rejected", "dismissed", "cancelled", "canceled"}
 	// transientMarkers win over permanentMarkers ("desktop application not
 	// found", "invalid session").
 	transientMarkers = []string{"connection", "desktop app", "channel", "internal error", "session", "auth", "lock", "not running", "timeout", "timed out"}

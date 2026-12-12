@@ -439,6 +439,12 @@ func TestPermanentError(t *testing.T) {
 		{&sdk.DesktopSessionExpiredError{}, false},
 		{&sdk.AuthExpiredError{}, false},
 		{errors.New("1Password desktop application not found"), false},
+		// the user answered 1Password's own prompt: never prompt again at once
+		{errors.New("authorization denied by the user"), true},
+		{errors.New("desktop app authorization was declined"), true},
+		{errors.New("the user rejected the access request"), true},
+		{errors.New("authorization prompt dismissed"), true},
+		{errors.New("user cancelled the authorization"), true},
 	} {
 		if got := permanentError(tc.err); got != tc.want {
 			t.Errorf("permanentError(%q) = %v, want %v", tc.err, got, tc.want)
