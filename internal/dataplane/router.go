@@ -138,19 +138,35 @@ func (e inUseError) Error() string {
 
 func (inUseError) Unwrap() error { return syscall.EADDRINUSE }
 
-// Serve listens on addr and serves h until ctx is cancelled, then shuts down
-// gracefully.
-func Serve(ctx context.Context, addr string, h http.Handler) error {
+// Listen binds addr after checking it is a loopback address. An address in
+// use is reported with a hint and unwraps to EADDRINUSE.
+func Listen(addr string) (net.Listener, error) {
 	if err := config.ValidateListen(addr); err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return nil, fmt.Errorf("listen: %w", err)
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return inUseError{addr}
+			return nil, inUseError{addr}
 		}
+		return nil, err
+	}
+	return ln, nil
+}
+
+// Serve listens on addr and serves h until ctx is cancelled, then shuts down
+// gracefully.
+func Serve(ctx context.Context, addr string, h http.Handler) error {
+	ln, err := Listen(addr)
+	if err != nil {
 		return err
 	}
+	return ServeListener(ctx, ln, h)
+}
+
+// ServeListener serves h on ln until ctx is cancelled, then shuts down
+// gracefully. It closes ln.
+func ServeListener(ctx context.Context, ln net.Listener, h http.Handler) error {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -171,7 +187,7 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 			_ = srv.Close()
 		}
 	}()
-	err = srv.Serve(ln)
+	err := srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		<-done
 		return nil

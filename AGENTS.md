@@ -28,6 +28,8 @@ internal/backend/   backend manager: lazy start, per-profile isolation, sharing,
 internal/proxy/     per-(profile, server) MCP server: mirroring, forwarding, elicitation translation, progress
 internal/dataplane/ local Streamable HTTP data plane: routing, bearer token, Host/Origin checks, stateless/stateful routing
 internal/profile/   profile store (specs with refs, endpoint token, lifecycle), ids, diff, prune
+internal/control/   control API over the Unix socket (peer-UID check), its types and Go client
+internal/daemon/    daemon.Run: wires everything, apply/remove/prune, lifecycle, sd_notify
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
 internal/testutil/  shared test helpers (BuildTestServer)
 documentation/      architecture.md and adr/

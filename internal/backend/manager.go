@@ -203,10 +203,19 @@ func (m *Manager) Release(k Key) {
 // StopProfile stops the profile's private backends and drops its references
 // to shared ones, stopping a shared backend once no profile holds it.
 func (m *Manager) StopProfile(profile string) {
+	m.stopWhere(func(k Key) bool { return k.Profile == profile })
+}
+
+// StopServer is StopProfile for one server of a profile.
+func (m *Manager) StopServer(k Key) {
+	m.stopWhere(func(x Key) bool { return x == k })
+}
+
+func (m *Manager) stopWhere(match func(Key) bool) {
 	var stop []*Backend
 	m.mu.Lock()
 	for k := range m.byKey {
-		if k.Profile == profile {
+		if match(k) {
 			delete(m.byKey, k)
 		}
 	}
@@ -214,18 +223,18 @@ func (m *Manager) StopProfile(profile string) {
 		b.mu.Lock()
 		removed := false
 		for k := range b.holders {
-			if k.Profile == profile {
+			if match(k) {
 				delete(b.holders, k)
 				removed = true
 			}
 		}
 		for k := range b.listeners {
-			if k.Profile == profile {
+			if match(k) {
 				delete(b.listeners, k)
 				removed = true
 			}
 		}
-		if (!b.shared && b.primary.Profile == profile) || (b.shared && removed && len(b.holders) == 0) {
+		if (!b.shared && match(b.primary)) || (b.shared && removed && len(b.holders) == 0) {
 			delete(m.slots, id)
 			stop = append(stop, b)
 		}

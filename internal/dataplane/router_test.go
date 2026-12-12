@@ -580,3 +580,42 @@ func TestSessionNotReplayableAcrossEndpoints(t *testing.T) {
 		t.Fatalf("got %d", got)
 	}
 }
+
+func TestListenRejectsNonLoopbackAndReportsInUse(t *testing.T) {
+	if _, err := dataplane.Listen("0.0.0.0:0"); err == nil {
+		t.Fatal("non-loopback accepted")
+	}
+	ln, err := dataplane.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, err = dataplane.Listen(ln.Addr().String())
+	if !errors.Is(err, syscall.EADDRINUSE) || !strings.Contains(err.Error(), "another keyhole running?") {
+		t.Fatalf("in use: %v", err)
+	}
+}
+
+func TestServeListenerShutsDownOnCancel(t *testing.T) {
+	ln, err := dataplane.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- dataplane.ServeListener(ctx, ln, http.NotFoundHandler()) }()
+	resp, err := http.Get("http://" + ln.Addr().String() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeListener did not return")
+	}
+}

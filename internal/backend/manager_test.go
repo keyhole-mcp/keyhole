@@ -681,3 +681,32 @@ func TestSharedRestartsWhenExecutableChanges(t *testing.T) {
 		t.Fatalf("connects=%d, shared backend kept running a changed executable", e.connects.Load())
 	}
 }
+
+func TestStopServer(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	ctx := context.Background()
+	for _, s := range []string{"a", "b"} {
+		if _, err := e.m.Acquire(ctx, e.def("p1", s, false), backend.Listener{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.m.Acquire(ctx, e.def("p1", "shr", true), backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Acquire(ctx, e.def("p2", "shr", true), backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	e.m.StopServer(backend.Key{Profile: "p1", Server: "a"})
+	for _, s := range e.m.Stats() {
+		if s.Key == (backend.Key{Profile: "p1", Server: "a"}) {
+			t.Fatalf("p1/a still present: %+v", e.m.Stats())
+		}
+	}
+	if running(e.m) != 3 { // p1/b + 2 holders of shr
+		t.Fatalf("after a: %+v", e.m.Stats())
+	}
+	e.m.StopServer(backend.Key{Profile: "p1", Server: "shr"})
+	if running(e.m) != 2 { // p1/b + p2 holder of shr
+		t.Fatalf("after p1/shr: %+v", e.m.Stats())
+	}
+}
