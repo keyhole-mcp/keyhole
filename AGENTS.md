@@ -23,6 +23,9 @@ internal/secrets/onepassword/  1Password provider (op, op-env) over the official
 internal/secrets/keyring/  OS keyring provider (keyring scheme, service "keyhole")
 internal/spec/      keyhole.json model, validation, hashing, env assembly (Resolve)
 internal/approval/  in-memory GUI approval gate, executable pinning, CLI queue
+internal/upstream/  MCP client connections to backends (stdio process, Streamable HTTP with injected headers)
+internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
+internal/testutil/  shared test helpers (BuildTestServer)
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
