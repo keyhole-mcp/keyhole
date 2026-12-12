@@ -23,14 +23,14 @@ func TestManualResolve(t *testing.T) {
 	l := newLazy(cfg, newSDKClient)
 	ctx := context.Background()
 	if ref != "" {
-		v, err := (&opProvider{get: l.get}).Resolve(ctx, ref)
+		v, err := (&opProvider{do: l.do}).Resolve(ctx, ref)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("op ref resolved, %d bytes", len(v.Reveal()))
 	}
 	if env != "" {
-		set, err := (&envProvider{get: l.get}).ResolveSet(ctx, env)
+		set, err := (&envProvider{do: l.do}).ResolveSet(ctx, env)
 		if err != nil {
 			t.Fatal(err)
 		}

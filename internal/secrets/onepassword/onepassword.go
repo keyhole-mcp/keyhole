@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	sdk "github.com/1password/onepassword-sdk-go"
+
 	"github.com/mahe-fi/keyhole/internal/config"
 	"github.com/mahe-fi/keyhole/internal/secrets"
 )
@@ -32,13 +34,17 @@ type opAPI interface {
 type clientFunc func(ctx context.Context, cfg config.OnePasswordConfig, token string) (opAPI, error)
 
 // lazy creates the client on first use. A failed creation is not cached, so
-// the next call retries (for example after the user unlocks 1Password).
+// the next call retries (for example after the user unlocks 1Password). A
+// client whose call fails with a connection-type error is dropped and the
+// call retried once with a new client, so a restarted or relocked desktop
+// app does not leave a broken client cached.
 type lazy struct {
 	cfg config.OnePasswordConfig
 	mk  clientFunc
 
 	mu  sync.Mutex
 	api opAPI
+	gen uint64 // incremented for every created client
 }
 
 func newLazy(cfg config.OnePasswordConfig, mk clientFunc) *lazy {
@@ -46,40 +52,120 @@ func newLazy(cfg config.OnePasswordConfig, mk clientFunc) *lazy {
 }
 
 func (l *lazy) get(ctx context.Context) (opAPI, error) {
+	api, _, err := l.acquire(ctx)
+	return api, err
+}
+
+// acquire returns the cached client and its generation, creating it if needed.
+func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.api != nil {
-		return l.api, nil
+		return l.api, l.gen, nil
 	}
 	var token string
 	if l.cfg.Auth == "service-account" {
 		t, err := TokenLookup(ctx, l.cfg.ServiceAccountTokenKeyringAccount)
 		if err != nil {
-			return nil, fmt.Errorf("1password: service-account token: %w", err)
+			return nil, 0, fmt.Errorf("1password: service-account token: %w", err)
 		}
 		token = t
 	}
 	api, err := l.mk(ctx, l.cfg, token)
 	if err != nil {
-		return nil, fmt.Errorf("1password: create client: %w", err)
+		return nil, 0, fmt.Errorf("1password: create client: %w", err)
 	}
+	l.gen++
 	l.api = api
-	return api, nil
+	return api, l.gen, nil
 }
 
+// drop forgets the client of generation gen if it is still the cached one,
+// so concurrent failures on one client cause a single recreation.
+func (l *lazy) drop(gen uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.api != nil && l.gen == gen {
+		l.api = nil
+	}
+}
+
+// do runs f with the client. When f fails with an error that is not
+// permanentError, the client is dropped and f runs once more with a new
+// client; the retry's error is returned.
+func (l *lazy) do(ctx context.Context, f func(opAPI) error) error {
+	api, gen, err := l.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	err = f(api)
+	if err == nil || permanentError(err) {
+		return err
+	}
+	l.drop(gen)
+	if ctx.Err() != nil {
+		return err
+	}
+	api, _, err = l.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	return f(api)
+}
+
+// permanentError reports whether err says the reference, item, field or
+// Environment is missing, ambiguous or invalid, or the caller gave up, so a
+// new client would fail the same way. The SDK reports these as untyped
+// errors carrying the core's message; anything not recognised counts as a
+// connection error, because an extra client creation is cheap and a stuck
+// client is not.
+func permanentError(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	var rate *sdk.RateLimitExceededError
+	if errors.As(err, &rate) {
+		return true
+	}
+	var session *sdk.DesktopSessionExpiredError
+	var auth *sdk.AuthExpiredError
+	if errors.As(err, &session) || errors.As(err, &auth) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, m := range transientMarkers {
+		if strings.Contains(msg, m) {
+			return false
+		}
+	}
+	for _, m := range permanentMarkers {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	// transientMarkers win over permanentMarkers ("desktop application not
+	// found", "invalid session").
+	transientMarkers = []string{"connection", "desktop app", "channel", "internal error", "session", "auth", "lock", "not running", "timeout", "timed out"}
+	permanentMarkers = []string{"no item matched", "no vault matched", "not found", "cannot be found", "could not be found", "does not exist", "doesn't exist", "no such", "invalid", "not prefixed", "more than one", "duplicate variable"}
+)
+
 type opProvider struct {
-	get func(context.Context) (opAPI, error)
+	do func(context.Context, func(opAPI) error) error
 }
 
 func (p *opProvider) Scheme() string { return "op" }
 
 // Resolve resolves a full op://vault/item/field reference.
 func (p *opProvider) Resolve(ctx context.Context, ref string) (secrets.Value, error) {
-	api, err := p.get(ctx)
-	if err != nil {
-		return secrets.Value{}, err
-	}
-	s, err := api.Resolve(ctx, ref)
+	var s string
+	err := p.do(ctx, func(api opAPI) (err error) {
+		s, err = api.Resolve(ctx, ref)
+		return err
+	})
 	if err != nil {
 		return secrets.Value{}, fmt.Errorf("1password: resolve %q: %w", ref, err)
 	}
@@ -87,7 +173,7 @@ func (p *opProvider) Resolve(ctx context.Context, ref string) (secrets.Value, er
 }
 
 type envProvider struct {
-	get func(context.Context) (opAPI, error)
+	do func(context.Context, func(opAPI) error) error
 }
 
 func (p *envProvider) Scheme() string { return "op-env" }
@@ -99,11 +185,11 @@ func (p *envProvider) Resolve(ctx context.Context, path string) (secrets.Value, 
 		return secrets.Value{}, fmt.Errorf("1password: op-env reference %q must be <environment>/<VAR>", path)
 	}
 	env, name := path[:i], path[i+1:]
-	api, err := p.get(ctx)
-	if err != nil {
-		return secrets.Value{}, err
-	}
-	s, err := api.EnvGetSecret(ctx, env, name)
+	var s string
+	err := p.do(ctx, func(api opAPI) (err error) {
+		s, err = api.EnvGetSecret(ctx, env, name)
+		return err
+	})
 	if err != nil {
 		return secrets.Value{}, fmt.Errorf("1password: environment %q variable %q: %w", env, name, err)
 	}
@@ -112,11 +198,11 @@ func (p *envProvider) Resolve(ctx context.Context, path string) (secrets.Value, 
 
 // ResolveSet returns every variable of the Environment ref.
 func (p *envProvider) ResolveSet(ctx context.Context, ref string) (map[string]secrets.Value, error) {
-	api, err := p.get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	m, err := api.EnvListSecrets(ctx, ref)
+	var m map[string]string
+	err := p.do(ctx, func(api opAPI) (err error) {
+		m, err = api.EnvListSecrets(ctx, ref)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("1password: environment %q: %w", ref, err)
 	}
@@ -148,14 +234,14 @@ func opFactory(cfg config.Config) (secrets.Provider, error) {
 	if !cfg.Providers.OnePassword.Enabled {
 		return nil, nil
 	}
-	return &opProvider{get: sharedLazy(cfg.Providers.OnePassword).get}, nil
+	return &opProvider{do: sharedLazy(cfg.Providers.OnePassword).do}, nil
 }
 
 func envFactory(cfg config.Config) (secrets.Provider, error) {
 	if !cfg.Providers.OnePassword.Enabled {
 		return nil, nil
 	}
-	return &envProvider{get: sharedLazy(cfg.Providers.OnePassword).get}, nil
+	return &envProvider{do: sharedLazy(cfg.Providers.OnePassword).do}, nil
 }
 
 func init() {

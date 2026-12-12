@@ -3,10 +3,14 @@ package onepassword
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	sdk "github.com/1password/onepassword-sdk-go"
 
 	"github.com/mahe-fi/keyhole/internal/config"
 )
@@ -50,13 +54,13 @@ func (f *fakeAPI) EnvListSecrets(_ context.Context, env string) (map[string]stri
 	return f.envs[env], nil
 }
 
-func staticGet(api opAPI) func(context.Context) (opAPI, error) {
-	return func(context.Context) (opAPI, error) { return api, nil }
+func staticDo(api opAPI) func(context.Context, func(opAPI) error) error {
+	return func(_ context.Context, f func(opAPI) error) error { return f(api) }
 }
 
 func TestOpResolve(t *testing.T) {
 	api := &fakeAPI{refs: map[string]string{"op://V/I/f": "s3cret"}}
-	p := &opProvider{get: staticGet(api)}
+	p := &opProvider{do: staticDo(api)}
 	if p.Scheme() != "op" {
 		t.Fatalf("scheme = %q", p.Scheme())
 	}
@@ -71,7 +75,7 @@ func TestOpResolve(t *testing.T) {
 
 func TestOpEnvSplitLastSlash(t *testing.T) {
 	api := &fakeAPI{envs: map[string]map[string]string{"team/dev": {"TOKEN": "abc"}}}
-	p := &envProvider{get: staticGet(api)}
+	p := &envProvider{do: staticDo(api)}
 	if p.Scheme() != "op-env" {
 		t.Fatalf("scheme = %q", p.Scheme())
 	}
@@ -94,7 +98,7 @@ func TestOpEnvSplitLastSlash(t *testing.T) {
 
 func TestOpEnvResolveSet(t *testing.T) {
 	api := &fakeAPI{envs: map[string]map[string]string{"dev": {"A": "1", "B": "2"}}}
-	p := &envProvider{get: staticGet(api)}
+	p := &envProvider{do: staticDo(api)}
 	set, err := p.ResolveSet(context.Background(), "dev")
 	if err != nil {
 		t.Fatal(err)
@@ -158,12 +162,12 @@ func TestLazyClient(t *testing.T) {
 		created++
 		return &fakeAPI{refs: map[string]string{"op://a/b/c": "v"}}, nil
 	})
-	_ = &opProvider{get: l.get}
-	_ = &envProvider{get: l.get}
+	_ = &opProvider{do: l.do}
+	_ = &envProvider{do: l.do}
 	if created != 0 {
 		t.Fatal("constructing providers must not create a client")
 	}
-	p := &opProvider{get: l.get}
+	p := &opProvider{do: l.do}
 	for range 2 {
 		if _, err := p.Resolve(context.Background(), "op://a/b/c"); err != nil {
 			t.Fatal(err)
@@ -255,5 +259,189 @@ func TestLazyConcurrentFirstGet(t *testing.T) {
 	wg.Wait()
 	if n.Load() != 1 {
 		t.Fatalf("constructor ran %d times, want 1", n.Load())
+	}
+}
+
+// errAPI fails every call with err (when set) and counts calls.
+type errAPI struct {
+	err   error
+	calls atomic.Int32
+	wait  chan struct{} // when set, calls block until it is closed
+}
+
+func (e *errAPI) call() error {
+	e.calls.Add(1)
+	if e.wait != nil {
+		<-e.wait
+	}
+	return e.err
+}
+
+func (e *errAPI) Resolve(context.Context, string) (string, error) {
+	if err := e.call(); err != nil {
+		return "", err
+	}
+	return "v", nil
+}
+
+func (e *errAPI) EnvGetSecret(context.Context, string, string) (string, error) {
+	if err := e.call(); err != nil {
+		return "", err
+	}
+	return "v", nil
+}
+
+func (e *errAPI) EnvListSecrets(context.Context, string) (map[string]string, error) {
+	if err := e.call(); err != nil {
+		return nil, err
+	}
+	return map[string]string{"K": "v"}, nil
+}
+
+// seqClients returns a constructor handing out apis in order (the last one
+// repeats) and a counter of constructor calls.
+func seqClients(apis ...opAPI) (clientFunc, *atomic.Int32) {
+	var n atomic.Int32
+	return func(context.Context, config.OnePasswordConfig, string) (opAPI, error) {
+		i := int(n.Add(1)) - 1
+		if i >= len(apis) {
+			i = len(apis) - 1
+		}
+		return apis[i], nil
+	}, &n
+}
+
+var (
+	errDropped  = errors.New("connection was unexpectedly dropped by the desktop app. Make sure the desktop app is running and Settings > Developer > Integrate with other apps is enabled, or contact 1Password support")
+	errNotFound = errors.New("error resolving secret reference: no item matched the secret reference query")
+)
+
+func TestRecreateClientAfterConnectionError(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(l *lazy) error{
+		"op": func(l *lazy) error {
+			_, err := (&opProvider{do: l.do}).Resolve(ctx, "op://V/I/f")
+			return err
+		},
+		"op-env": func(l *lazy) error {
+			_, err := (&envProvider{do: l.do}).Resolve(ctx, "E/K")
+			return err
+		},
+		"op-env set": func(l *lazy) error {
+			_, err := (&envProvider{do: l.do}).ResolveSet(ctx, "E")
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			broken, good := &errAPI{err: errDropped}, &errAPI{}
+			mk, n := seqClients(broken, good)
+			l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, mk)
+			if err := call(l); err != nil {
+				t.Fatalf("retry with a new client should succeed: %v", err)
+			}
+			if n.Load() != 2 {
+				t.Fatalf("constructor called %d times, want 2", n.Load())
+			}
+			if err := call(l); err != nil || n.Load() != 2 {
+				t.Fatalf("new client should be kept: err=%v created=%d", err, n.Load())
+			}
+		})
+	}
+}
+
+func TestKeepClientAfterNotFound(t *testing.T) {
+	for _, e := range []error{
+		errNotFound,
+		errors.New("secret reference has invalid format"),
+		errors.New("the specified field cannot be found within the item"),
+	} {
+		api := &errAPI{err: e}
+		mk, n := seqClients(api)
+		l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, mk)
+		p := &opProvider{do: l.do}
+		for range 2 {
+			if _, err := p.Resolve(context.Background(), "op://V/I/f"); err == nil {
+				t.Fatalf("%v: want an error", e)
+			}
+		}
+		if n.Load() != 1 || api.calls.Load() != 2 {
+			t.Fatalf("%v: created=%d calls=%d, want 1 and 2 (no retry)", e, n.Load(), api.calls.Load())
+		}
+	}
+}
+
+func TestRetryAlsoFails(t *testing.T) {
+	a, b, c := &errAPI{err: errDropped}, &errAPI{err: errors.New("second failure")}, &errAPI{}
+	mk, n := seqClients(a, b, c)
+	l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, mk)
+	p := &opProvider{do: l.do}
+	_, err := p.Resolve(context.Background(), "op://V/I/f")
+	if err == nil || !strings.Contains(err.Error(), "second failure") {
+		t.Fatalf("want the retry's error, got %v", err)
+	}
+	if n.Load() != 2 {
+		t.Fatalf("created %d, want 2", n.Load())
+	}
+	if _, err := p.Resolve(context.Background(), "op://V/I/f"); err != nil {
+		t.Fatalf("next call should create a new client: %v", err)
+	}
+	if n.Load() != 3 {
+		t.Fatalf("created %d, want 3", n.Load())
+	}
+}
+
+func TestConcurrentFailuresRecreateOnce(t *testing.T) {
+	broken := &errAPI{err: errDropped, wait: make(chan struct{})}
+	good := &errAPI{}
+	mk, n := seqClients(broken, good)
+	l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, mk)
+	p := &opProvider{do: l.do}
+	const workers = 16
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := p.Resolve(context.Background(), "op://V/I/f"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	for broken.calls.Load() < workers { // every worker is inside a call on broken
+		time.Sleep(time.Millisecond)
+	}
+	close(broken.wait)
+	wg.Wait()
+	if n.Load() != 2 {
+		t.Fatalf("constructor called %d times, want 2", n.Load())
+	}
+}
+
+func TestPermanentError(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{errDropped, false},
+		{errors.New("desktop app connection channel is closed. Make sure Settings > Developer > Integrate with other apps is enabled, or contact 1Password support"), false},
+		{errors.New("an internal error occurred. Please contact 1Password support and mention the return code: -9"), false},
+		{errors.New("something unexpected"), false},
+		{context.DeadlineExceeded, false},
+		{errNotFound, true},
+		{errors.New("no vault matched the secret reference query"), true},
+		{errors.New("secret reference is not prefixed with \"op://\""), true},
+		{errors.New("invalid secret reference"), true},
+		{errors.New("environment not found"), true},
+		{errors.New(`duplicate variable "X"`), true},
+		{context.Canceled, true},
+		{fmt.Errorf("wrapped: %w", &sdk.RateLimitExceededError{}), true},
+		{&sdk.DesktopSessionExpiredError{}, false},
+		{&sdk.AuthExpiredError{}, false},
+		{errors.New("1Password desktop application not found"), false},
+	} {
+		if got := permanentError(tc.err); got != tc.want {
+			t.Errorf("permanentError(%q) = %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }

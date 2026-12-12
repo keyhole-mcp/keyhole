@@ -122,6 +122,10 @@ service_account_token_keyring_account = "op-service-account"
 
 Check a reference without starting a server: `keyhole secret test '${op://Private/GitHub/token}'`.
 
+1Password asks to authorize the keyhole daemon process for the account. That authorization ends after 10 minutes of inactivity or when 1Password locks, and a restarted daemon is a new process that asks again. keyhole caches resolved values in memory for `timeouts.secret_cache` (default `5m`), so repeat lookups within that time do not contact 1Password.
+
+If the 1Password app is not running, locked, or restarted, only the servers that need a 1Password reference fail, with an error naming the reference. The next connection tries again with a new 1Password client; the daemon needs no restart.
+
 ## keyhole.json
 
 A `keyhole.json` in the project root lists the MCP servers. Commit it; it holds references only.
@@ -244,7 +248,7 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 - A server is `denied` after repeated denials: run `keyhole approvals revoke <server>` in the project to reset its denial counters, then `keyhole apply` to ask again.
 - A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
 - Backend not found after a `PATH` change: run `keyhole service install` again.
-- 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`.
+- 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`. After the app restarts or relocks, the next connection retries on its own.
 
 ## Development
 
