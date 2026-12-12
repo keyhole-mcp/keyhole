@@ -63,7 +63,7 @@ sequenceDiagram
   D->>S: store unresolved spec and token (token kept on re-apply)
   D->>D: swap endpoints of added and changed servers, stop backends of removed and changed ones
   D-->>C: per server status, URL, Authorization header, previously managed names
-  C->>C: merge entries into the harness file, ensure it is gitignored
+  C->>C: ensure the harness file is gitignored, then merge entries into it
   C->>D: PUT /v1/profiles/{id}/managed (emitted names)
 ```
 

@@ -85,6 +85,11 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	if path == "" {
 		path = em.DefaultPath(project)
 	}
+	// Ignore the file before it exists, so the token never sits in an
+	// un-ignored file.
+	if err := ensureIgnored(cmd, project, path); err != nil {
+		return fmt.Errorf("add %s to .gitignore: %w (nothing written)", path, err)
+	}
 	prevData, prevErr := os.ReadFile(path)
 	managed, err := em.Write(path, entries, resp.Managed, force)
 	if err != nil {
@@ -103,7 +108,6 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
 		}
 	}
-	ignoreErr := ensureIgnored(cmd, project, path)
 
 	notReady := false
 	for _, n := range names {
@@ -122,9 +126,6 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 		if !cf.quiet {
 			fmt.Fprintln(cmd.OutOrStdout(), line)
 		}
-	}
-	if ignoreErr != nil {
-		return ignoreErr
 	}
 	if notReady {
 		return &exitError{code: 2}

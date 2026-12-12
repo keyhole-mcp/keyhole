@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -357,7 +358,9 @@ func TestTrimOneNewline(t *testing.T) {
 	}
 }
 
-func TestApplyGitignoreFailureStillRecordsManaged(t *testing.T) {
+// The token file is written only after it is gitignored: a .gitignore
+// failure leaves no token file behind, and a rerun after fixing it works.
+func TestApplyGitignoreFailureWritesNoTokenFile(t *testing.T) {
 	e := newCLIEnv(t)
 	e.startDaemon(true)
 	e.writeSpec()
@@ -367,6 +370,9 @@ func TestApplyGitignoreFailureStillRecordsManaged(t *testing.T) {
 	}
 	if _, _, err := e.run("apply", "--project", e.project); err == nil || exitCode(err) != 1 {
 		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".mcp.json written although it could not be gitignored (stat err = %v)", err)
 	}
 	if _, _, err := e.run("apply", "--project", e.project); err != nil && strings.Contains(err.Error(), "--force") {
 		t.Fatalf("rerun hit foreign entry: %v", err)
