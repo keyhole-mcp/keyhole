@@ -124,7 +124,14 @@ func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 		}
 		pre, id, stamp = &r, "s\x00"+r.SharedKey()+"\x00"+req.ExecSHA256, ""
 	}
-	for {
+	for retry := false; ; retry = true {
+		// A retry means the slot was stopped under us, possibly by a
+		// revoke; ask the gate again before using a fresh slot.
+		if retry {
+			if err := m.deps.Gate.Check(ctx, req); err != nil {
+				return nil, err
+			}
+		}
 		b, err := m.slot(id, d)
 		if err != nil {
 			return nil, err

@@ -47,9 +47,10 @@ type env struct {
 
 	dmu      sync.Mutex
 	delays   []time.Duration
-	failN    atomic.Int32 // connects to fail
-	hang     atomic.Bool  // connects block until ctx is done
-	stall    atomic.Bool  // After never fires
+	failN    atomic.Int32           // connects to fail
+	hang     atomic.Bool            // connects block until ctx is done
+	stall    atomic.Bool            // After never fires
+	onConn   atomic.Pointer[func()] // runs inside each connect, before it completes
 	gate     *approval.Gate
 	resolver *secrets.Resolver
 }
@@ -72,6 +73,9 @@ func newEnv(t *testing.T, idle time.Duration) *env {
 		Gate:     e.gate,
 		Connect: func(ctx context.Context, name string, r spec.Resolved, exe string, h upstream.Handlers) (*mcp.ClientSession, error) {
 			e.connects.Add(1)
+			if f := e.onConn.Load(); f != nil {
+				(*f)()
+			}
 			if e.hang.Load() {
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -777,5 +781,31 @@ func TestCloseWaitIsBounded(t *testing.T) {
 	e.m.Close()
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("Close waited %v past its 200ms timeout", took)
+	}
+}
+
+// A revoke that lands while a connect is in flight retires the slot; Acquire
+// must ask the gate again before connecting on a fresh slot.
+func TestRevokeDuringConnectAsksAgain(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d := e.def("p1", "a", false)
+	var once sync.Once
+	f := func() {
+		once.Do(func() {
+			e.appr.SetAnswer(false)
+			e.gate.Revoke("p1", "a")
+			e.m.StopServer(d.Key)
+		})
+	}
+	e.onConn.Store(&f)
+	_, err := e.m.Acquire(context.Background(), d, backend.Listener{})
+	if err == nil {
+		t.Fatal("Acquire succeeded after the approval was revoked mid-connect")
+	}
+	if n := e.connects.Load(); n != 1 {
+		t.Fatalf("connects=%d, want 1: a revoked server was connected again", n)
+	}
+	if n := len(e.appr.AskedList()); n != 2 {
+		t.Fatalf("asked %d times, want 2", n)
 	}
 }
