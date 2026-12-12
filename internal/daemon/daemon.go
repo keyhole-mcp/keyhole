@@ -26,6 +26,7 @@ import (
 	"github.com/mahe-fi/keyhole/internal/secrets"
 	"github.com/mahe-fi/keyhole/internal/secrets/keyring"
 	"github.com/mahe-fi/keyhole/internal/secrets/onepassword"
+	"github.com/mahe-fi/keyhole/internal/spec"
 )
 
 // pruneInterval is how often stale profiles are pruned.
@@ -57,9 +58,11 @@ type daemon struct {
 	store    *profile.Store
 	addr     string // actual data-plane address
 
-	mu    sync.RWMutex
-	live  map[string]*live
-	locks map[string]*sync.Mutex // per-profile apply/remove serialization; only for valid ids
+	mu     sync.RWMutex
+	closed bool           // set by closeAll; later mutations fail
+	ops    sync.WaitGroup // running mutations; closeAll waits for them
+	live   map[string]*live
+	locks  map[string]*sync.Mutex // per-profile apply/remove serialization; only for valid ids
 }
 
 // Run builds the daemon, serves the data plane and the control socket until
@@ -151,7 +154,7 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 		for {
 			select {
 			case <-t.C:
-				d.prune()
+				_, _ = d.Prune()
 			case <-sctx.Done():
 				return
 			}
@@ -224,7 +227,24 @@ func (d *daemon) endpoints(p profile.Profile, keep map[string]*proxy.Endpoint, r
 	return eps
 }
 
+// begin registers a mutation; it fails once shutdown has begun.
+func (d *daemon) begin() (func(), error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, control.Errorf(http.StatusServiceUnavailable, "keyhole daemon is shutting down")
+	}
+	d.ops.Add(1)
+	return d.ops.Done, nil
+}
+
+// closeAll rejects new mutations, waits for running ones, then closes every
+// endpoint.
 func (d *daemon) closeAll() {
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+	d.ops.Wait()
 	d.mu.Lock()
 	all := d.live
 	d.live = map[string]*live{}
@@ -254,6 +274,11 @@ func (d *daemon) url(id, name string) string {
 
 // Apply implements control.Service.
 func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest) (control.ApplyResponse, error) {
+	end, err := d.begin()
+	if err != nil {
+		return control.ApplyResponse{}, err
+	}
+	defer end()
 	if !filepath.IsAbs(req.ProjectDir) {
 		return control.ApplyResponse{}, control.Errorf(http.StatusBadRequest, "projectDir must be an absolute path")
 	}
@@ -267,19 +292,25 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	if err := req.Spec.Validate(); err != nil {
 		return control.ApplyResponse{}, control.Errorf(http.StatusBadRequest, "invalid spec: %v", err)
 	}
+	dir, err := filepath.EvalSymlinks(req.ProjectDir) // canonical, as hashed into the id
+	if err != nil {
+		return control.ApplyResponse{}, control.Errorf(http.StatusBadRequest, "resolve projectDir: %v", err)
+	}
 	unlock := d.lock(id)
 	defer unlock()
 
 	old, _ := d.store.Get(id)
 	added, removed, changed := profile.Diff(old.Spec, req.Spec)
 	status := map[string]control.ServerStatus{}
-	for _, name := range append(slices.Clone(added), changed...) {
+	// Every server with references goes through the gate: a remembered
+	// approval passes silently, anything else asks (or reports the denial).
+	for _, name := range sortedNames(req.Spec) {
 		s := req.Spec.MCPServers[name]
 		if len(s.Refs()) == 0 {
 			continue
 		}
 		st := control.ServerStatus{Status: control.StatusReady}
-		r, err := approval.NewRequest(id, req.ProjectDir, name, s)
+		r, err := approval.NewRequest(id, dir, name, s)
 		if err == nil {
 			err = d.gate.Check(ctx, r)
 		}
@@ -302,7 +333,7 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 	cur, _ := d.store.Get(id) // LastUsed may have moved while the gate waited
 	p := profile.Profile{
-		ID: id, ProjectDir: req.ProjectDir, Token: token, Harness: req.Harness, Spec: req.Spec,
+		ID: id, ProjectDir: dir, Token: token, Harness: req.Harness, Spec: req.Spec,
 		Managed: old.Managed, LastUsed: cur.LastUsed, Updated: d.now(),
 	}
 	if err := d.store.Put(p); err != nil {
@@ -347,6 +378,11 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 
 // Remove implements control.Service.
 func (d *daemon) Remove(id string) error {
+	end, err := d.begin()
+	if err != nil {
+		return err
+	}
+	defer end()
 	if _, ok := d.store.Get(id); !ok {
 		return control.Errorf(http.StatusNotFound, "no profile %q", id)
 	}
@@ -383,6 +419,11 @@ func (d *daemon) remove(id string) error {
 
 // SetManaged implements control.Service.
 func (d *daemon) SetManaged(id string, names []string) error {
+	end, err := d.begin()
+	if err != nil {
+		return err
+	}
+	defer end()
 	if _, ok := d.store.Get(id); !ok {
 		return control.Errorf(http.StatusNotFound, "no profile %q", id)
 	}
@@ -400,8 +441,17 @@ func (d *daemon) SetManaged(id string, names []string) error {
 }
 
 // Prune implements control.Service.
-func (d *daemon) Prune() ([]string, error) { return d.prune(), nil }
+func (d *daemon) Prune() ([]string, error) {
+	end, err := d.begin()
+	if err != nil {
+		return []string{}, err
+	}
+	defer end()
+	return d.prune(), nil
+}
 
+// prune removes prunable profiles; callers hold a begin() registration or
+// run before serving.
 func (d *daemon) prune() []string {
 	removed := []string{}
 	maxAge := time.Duration(d.cfg.PruneAfter)
@@ -431,11 +481,7 @@ func (d *daemon) List() []control.ProfileStatus {
 	ps := d.store.List()
 	out := make([]control.ProfileStatus, 0, len(ps))
 	for _, p := range ps {
-		names := make([]string, 0, len(p.Spec.MCPServers))
-		for n := range p.Spec.MCPServers {
-			names = append(names, n)
-		}
-		sort.Strings(names)
+		names := sortedNames(p.Spec)
 		out = append(out, control.ProfileStatus{
 			ID: p.ID, ProjectDir: p.ProjectDir, Harness: p.Harness, Servers: names,
 			Managed: p.Managed, LastUsed: p.LastUsed, Updated: p.Updated,
@@ -465,6 +511,13 @@ func (d *daemon) Approvals() control.ApprovalsResponse {
 // Revoke implements control.Service. It also stops the server's backend so no
 // process keeps the secrets it was started with.
 func (d *daemon) Revoke(profileID, server string) error {
+	p, ok := d.store.Get(profileID)
+	if !ok {
+		return control.Errorf(http.StatusNotFound, "no profile %q", profileID)
+	}
+	if _, ok := p.Spec.MCPServers[server]; !ok {
+		return control.Errorf(http.StatusNotFound, "profile %q has no server %q", profileID, server)
+	}
 	d.gate.Revoke(profileID, server)
 	d.mgr.StopServer(backend.Key{Profile: profileID, Server: server})
 	return nil
@@ -490,4 +543,13 @@ func (d *daemon) decide(id string, ok bool) error {
 		return control.Errorf(http.StatusNotFound, "%v", err)
 	}
 	return nil
+}
+
+func sortedNames(f spec.File) []string {
+	names := make([]string, 0, len(f.MCPServers))
+	for n := range f.MCPServers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }

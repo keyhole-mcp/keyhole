@@ -62,6 +62,8 @@ type env struct {
 	appr    *approval.Fake
 	client  *control.Client
 
+	realApprover bool // use the daemon's own approver instead of the Fake
+
 	cancel context.CancelFunc
 	done   chan error
 }
@@ -99,8 +101,12 @@ func (e *env) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel, e.done = cancel, make(chan error, 1)
 	go func() {
+		var appr approval.Approver = e.appr
+		if e.realApprover {
+			appr = nil
+		}
 		e.done <- daemon.Run(ctx, e.cfg, e.dirs, daemon.Overrides{
-			Approver:  e.appr,
+			Approver:  appr,
 			Providers: []secrets.Provider{prov},
 			Now:       e.clk.Now,
 			Logger:    slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -383,6 +389,9 @@ func TestRestartKeepsURLsAndReasks(t *testing.T) {
 
 func TestStateHasNoSecrets(t *testing.T) {
 	e := newEnv(t)
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	e.start()
 	r := e.apply(secretSpec(e))
 	got, err := callEnv(t, r.Servers["srv"], "TOKEN")
@@ -483,5 +492,94 @@ func TestStatusAndApprovals(t *testing.T) {
 	}
 	if err := e.client.FlushSecrets(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReapplyAfterDenialStaysDenied(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	e.appr.SetAnswer(false)
+	for i := 1; i <= e.cfg.Approval.MaxDenials; i++ {
+		if st := e.apply(secretSpec(e)).Servers["srv"]; st.Status != control.StatusDenied {
+			t.Fatalf("apply %d: %+v", i, st)
+		}
+		if n := len(e.appr.AskedList()); n != i {
+			t.Fatalf("apply %d asked %d times", i, n)
+		}
+	}
+	// Auto-deny reached: still denied, no new dialog.
+	if st := e.apply(secretSpec(e)).Servers["srv"]; st.Status != control.StatusDenied {
+		t.Fatalf("auto-denied: %+v", st)
+	}
+	if n := len(e.appr.AskedList()); n != e.cfg.Approval.MaxDenials {
+		t.Fatalf("asked after auto-deny: %d", n)
+	}
+}
+
+func TestReapplyAfterRevokeAsks(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	r := e.apply(secretSpec(e))
+	if err := e.client.Revoke(r.Profile, "srv"); err != nil {
+		t.Fatal(err)
+	}
+	e.appr.SetAnswer(false)
+	if st := e.apply(secretSpec(e)).Servers["srv"]; st.Status != control.StatusDenied {
+		t.Fatalf("after revoke: %+v", st)
+	}
+	if n := len(e.appr.AskedList()); n != 2 {
+		t.Fatalf("asked %d, want 2", n)
+	}
+}
+
+func TestReapplyAfterRestartAsks(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	e.apply(secretSpec(e))
+	e.stop()
+	e.start()
+	if st := e.apply(secretSpec(e)).Servers["srv"]; st.Status != control.StatusReady {
+		t.Fatalf("after restart: %+v", st)
+	}
+	if n := len(e.appr.AskedList()); n != 1 {
+		t.Fatalf("asked %d after restart, want 1", n)
+	}
+}
+
+func TestRevokeUnknown404(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	r := e.apply(e.spec(nil))
+	var ce *control.Error
+	for _, pair := range [][2]string{{"nope-00000000", "srv"}, {r.Profile, "nope"}} {
+		if err := e.client.Revoke(pair[0], pair[1]); !errors.As(err, &ce) || ce.Code != 404 {
+			t.Fatalf("revoke %v: %v", pair, err)
+		}
+	}
+}
+
+func TestSymlinkedProjectCanonical(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	real, err := filepath.EvalSymlinks(e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(e.project, link); err != nil {
+		t.Fatal(err)
+	}
+	e.project = link
+	r := e.apply(secretSpec(e))
+	ps, err := e.client.List()
+	if err != nil || len(ps) != 1 || ps[0].ProjectDir != real {
+		t.Fatalf("list %+v %v (want %s)", ps, err, real)
+	}
+	asked := e.appr.AskedList()
+	if len(asked) != 1 || asked[0].ProjectDir != real {
+		t.Fatalf("dialog project dir: %+v", asked)
+	}
+	if got, err := callEnv(t, r.Servers["srv"], "TOKEN"); err != nil || got != secretValue {
+		t.Fatalf("call: %q %v", got, err)
 	}
 }
