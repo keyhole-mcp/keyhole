@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "db": {
+      "headers": {
+        "Authorization": "Bearer TOKEN"
+      },
+      "type": "http",
+      "url": "http://127.0.0.1:7317/p/proj-1234abcd/db/mcp"
+    },
+    "gh": {
+      "headers": {
+        "Authorization": "Bearer TOKEN"
+      },
+      "type": "http",
+      "url": "http://127.0.0.1:7317/p/proj-1234abcd/gh/mcp"
+    },
+    "mine": {
+      "args": [
+        "a"
+      ],
+      "command": "x"
+    }
+  },
+  "other": 1
+}

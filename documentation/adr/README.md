@@ -14,3 +14,4 @@ ADRs use the format in [0000-template.md](0000-template.md). They are never rewr
 | [0008](0008-per-profile-endpoints.md) | Per-profile endpoints, bearer token, Host/Origin checks, dual handler routing | Accepted |
 | [0009](0009-client-daemon-control-socket.md) | Single-binary client and daemon over a peer-checked Unix socket | Accepted |
 | [0010](0010-lazy-start-and-prune.md) | Lazy backend start and profile pruning | Accepted |
+| [0011](0011-harness-emitters.md) | Harness emitters: merge, gitignore, foreign-entry protection | Accepted |

@@ -30,6 +30,9 @@ internal/dataplane/ local Streamable HTTP data plane: routing, bearer token, Hos
 internal/profile/   profile store (specs with refs, endpoint token, lifecycle), ids, diff, prune
 internal/control/   control API over the Unix socket (peer-UID check), its types and Go client
 internal/daemon/    daemon.Run: wires everything, apply/remove/prune, lifecycle, sd_notify
+internal/harness/   harness emitter interface, registry, gitignore helper
+internal/harness/claudecode/  Claude Code .mcp.json emitter
+internal/harness/codex/  Codex .codex/config.toml emitter
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
 internal/testutil/  shared test helpers (BuildTestServer)
 documentation/      architecture.md and adr/

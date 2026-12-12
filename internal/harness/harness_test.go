@@ -1,0 +1,146 @@
+package harness_test
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mahe-fi/keyhole/internal/harness"
+)
+
+func TestGetUnknown(t *testing.T) {
+	if _, err := harness.Get("nope"); err == nil {
+		t.Fatal("want error for unknown harness")
+	}
+}
+
+func TestForeignEntryMessage(t *testing.T) {
+	err := harness.ForeignEntry("gh", "/p/.mcp.json")
+	if !errors.Is(err, harness.ErrForeignEntry) {
+		t.Fatal("errors.Is failed")
+	}
+	want := `"gh" exists in /p/.mcp.json and is not managed by keyhole; use --force`
+	if err.Error() != want {
+		t.Fatalf("got %q", err.Error())
+	}
+}
+
+func TestValidName(t *testing.T) {
+	for _, n := range []string{"a", "gh_1-x"} {
+		if !harness.ValidName(n) {
+			t.Errorf("%q should be valid", n)
+		}
+	}
+	for _, n := range []string{"", "a.b", "a\"b", "a b", strings.Repeat("a", 65)} {
+		if harness.ValidName(n) {
+			t.Errorf("%q should be invalid", n)
+		}
+	}
+}
+
+func TestWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sub", "f")
+	if err := harness.WriteFileAtomic(p, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(p)
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+	di, _ := os.Stat(filepath.Dir(p))
+	if di.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", di.Mode())
+	}
+	ents, _ := os.ReadDir(filepath.Dir(p))
+	if len(ents) != 1 {
+		t.Fatalf("leftover files: %v", ents)
+	}
+}
+
+func TestGitignoreAppendOnce(t *testing.T) {
+	dir := t.TempDir()
+	gi := filepath.Join(dir, ".gitignore")
+	if err := os.WriteFile(gi, []byte("node_modules"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i, wantChanged := range []bool{true, false} {
+		changed, err := harness.EnsureGitignored(dir, ".mcp.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed != wantChanged {
+			t.Fatalf("call %d changed=%v", i, changed)
+		}
+	}
+	b, _ := os.ReadFile(gi)
+	if string(b) != "node_modules\n/.mcp.json\n" {
+		t.Fatalf("got %q", b)
+	}
+}
+
+func TestGitignoreExistingForms(t *testing.T) {
+	for _, line := range []string{".mcp.json", "/.mcp.json", "  /.mcp.json  "} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# c\n"+line+"\n"), 0o644)
+		changed, err := harness.EnsureGitignored(dir, ".mcp.json")
+		if err != nil || changed {
+			t.Fatalf("%q: changed=%v err=%v", line, changed, err)
+		}
+	}
+	// A comment mentioning the path does not count.
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# .mcp.json\n"), 0o644)
+	if changed, _ := harness.EnsureGitignored(dir, ".mcp.json"); !changed {
+		t.Fatal("comment must not match")
+	}
+}
+
+func TestGitignoreCreates(t *testing.T) {
+	dir := t.TempDir()
+	if changed, err := harness.EnsureGitignored(dir, ".codex/config.toml"); err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if string(b) != "/.codex/config.toml\n" {
+		t.Fatalf("got %q", b)
+	}
+	fi, _ := os.Stat(filepath.Join(dir, ".gitignore"))
+	if fi.Mode().Perm() != 0o644 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+}
+
+func TestTrackedWarning(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{}"), 0o600)
+	run("add", ".mcp.json")
+	_, err := harness.EnsureGitignored(dir, ".mcp.json")
+	if !errors.Is(err, harness.ErrTracked) {
+		t.Fatalf("want ErrTracked, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "git rm --cached .mcp.json") || !strings.Contains(err.Error(), "token") {
+		t.Fatalf("message: %v", err)
+	}
+}
+
+func TestNotARepoSkipsTrackedCheck(t *testing.T) {
+	if _, err := harness.EnsureGitignored(t.TempDir(), ".mcp.json"); err != nil {
+		t.Fatal(err)
+	}
+}
