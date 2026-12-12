@@ -24,6 +24,7 @@ internal/secrets/keyring/  OS keyring provider (keyring scheme, service "keyhole
 internal/spec/      keyhole.json model, validation, hashing, env assembly (Resolve)
 internal/approval/  in-memory GUI approval gate, executable pinning, CLI queue
 internal/upstream/  MCP client connections to backends (stdio process, Streamable HTTP with injected headers)
+internal/backend/   backend manager: lazy start, per-profile isolation, sharing, idle stop, crash restart
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
 internal/testutil/  shared test helpers (BuildTestServer)
 documentation/      architecture.md and adr/

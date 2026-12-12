@@ -70,7 +70,7 @@ func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Ha
 	// stdio child.
 	cs, err := client.Connect(ctx, t, nil)
 	if err != nil {
-		return nil, sanitize(name, r, err)
+		return nil, sanitize("connect", name, r, err)
 	}
 	return cs, nil
 }
@@ -86,10 +86,17 @@ type connectError struct {
 func (e *connectError) Error() string        { return e.msg }
 func (e *connectError) Is(target error) bool { return errors.Is(e.cause, target) }
 
+// SanitizeError wraps an error from an upstream session (Connect or later
+// calls) as "server <name>: ...", removing the backend URL, its query and any
+// userinfo from the message. errors.Is on the cause still works. Use it before
+// logging an upstream error or returning it downstream.
+func SanitizeError(name string, r spec.Resolved, err error) error {
+	return sanitize("server", name, r, err)
+}
+
 // sanitize wraps err for return to callers, removing the backend URL, its
-// query and any userinfo from the message. Callers of Connect may log the
-// returned error.
-func sanitize(name string, r spec.Resolved, err error) error {
+// query and any userinfo from the message, prefixed with verb and name.
+func sanitize(verb, name string, r spec.Resolved, err error) error {
 	msg := err.Error()
 	if r.Command == "" {
 		raw := r.URL.Reveal()
@@ -115,7 +122,7 @@ func sanitize(name string, r spec.Resolved, err error) error {
 			}
 		}
 	}
-	return &connectError{msg: fmt.Sprintf("connect %s: %s", name, msg), cause: err}
+	return &connectError{msg: fmt.Sprintf("%s %s: %s", verb, name, msg), cause: err}
 }
 
 func command(r spec.Resolved, exe string) (*exec.Cmd, error) {

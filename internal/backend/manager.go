@@ -1,0 +1,290 @@
+// Package backend owns the upstream MCP backends: lazy start after approval,
+// per-profile isolation with opt-in sharing, call attribution, idle stop and
+// crash restart with backoff.
+package backend
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mahe-fi/keyhole/internal/approval"
+	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/mahe-fi/keyhole/internal/upstream"
+)
+
+const sweepInterval = 30 * time.Second
+
+// Def describes one server of one profile.
+type Def struct {
+	Key        Key
+	ProjectDir string
+	Spec       spec.Server
+}
+
+// Deps are the manager's collaborators. Connect, Now and After default to
+// upstream.Connect, time.Now and time.After.
+type Deps struct {
+	Resolver *secrets.Resolver
+	Gate     *approval.Gate
+	Env      config.EnvConfig
+	Connect  func(ctx context.Context, name string, r spec.Resolved, exe string, h upstream.Handlers) (*mcp.ClientSession, error)
+	Now      func() time.Time
+	After    func(time.Duration) <-chan time.Time
+}
+
+// Stat describes one holder of a backend.
+type Stat struct {
+	Key      Key
+	Shared   bool
+	Refs     int
+	Running  bool
+	LastUsed time.Time
+}
+
+// ErrClosed is returned by Acquire after Close.
+var ErrClosed = errors.New("backend manager closed")
+
+// Manager owns all backends. Lock order: Manager.mu, then Backend.mu.
+type Manager struct {
+	deps Deps
+	idle time.Duration
+
+	closed atomic.Bool
+	done   chan struct{}
+	wg     sync.WaitGroup
+
+	mu    sync.Mutex
+	slots map[string]*Backend // by isolation id
+	byKey map[Key]*Backend    // holders' current backend
+}
+
+// NewManager creates a manager that stops backends unused for idle.
+func NewManager(deps Deps, idle time.Duration) *Manager {
+	if deps.Connect == nil {
+		deps.Connect = upstream.Connect
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.After == nil {
+		deps.After = time.After
+	}
+	m := &Manager{deps: deps, idle: idle, done: make(chan struct{}),
+		slots: map[string]*Backend{}, byKey: map[Key]*Backend{}}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		t := time.NewTicker(sweepInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				m.sweep()
+			case <-m.done:
+				return
+			}
+		}
+	}()
+	return m
+}
+
+// Acquire returns the running backend for d, after approval, secret
+// resolution and (when needed) connecting. Approval is checked on every call,
+// per profile. Backends of specs with Shared set are keyed by their resolved
+// content and shared across profiles; others are private to d.Key. Pair each
+// successful Acquire with Release.
+func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, error) {
+	if m.closed.Load() {
+		return nil, ErrClosed
+	}
+	req, err := approval.NewRequest(d.Key.Profile, d.ProjectDir, d.Key.Server, d.Spec)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.deps.Gate.Check(ctx, req); err != nil {
+		return nil, err
+	}
+	id, stamp := "k\x00"+d.Key.Profile+"\x00"+d.Key.Server, req.SpecHash+"|"+req.ExecSHA256
+	var pre *spec.Resolved
+	if d.Spec.Shared {
+		r, err := spec.Resolve(ctx, d.Spec, d.ProjectDir, m.deps.Resolver, m.deps.Env)
+		if err != nil {
+			return nil, err
+		}
+		pre, id, stamp = &r, "s\x00"+r.SharedKey(), ""
+	}
+	for {
+		b, err := m.slot(id, d)
+		if err != nil {
+			return nil, err
+		}
+		if err := b.ensure(ctx, d, req, pre, stamp); err != nil {
+			if errors.Is(err, errRetired) && !m.closed.Load() {
+				continue // slot was stopped under us; use a fresh one
+			}
+			return nil, err
+		}
+		if m.register(b, d.Key, l) {
+			return b, nil
+		}
+	}
+}
+
+func (m *Manager) slot(id string, d Def) (*Backend, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed.Load() {
+		return nil, ErrClosed
+	}
+	b := m.slots[id]
+	if b == nil {
+		b = &Backend{name: d.Key.Server, primary: d.Key, shared: d.Spec.Shared, m: m,
+			holders: map[Key]int{}, listeners: map[Key]Listener{}}
+		m.slots[id] = b
+	}
+	return b, nil
+}
+
+// register adds a holder; false when b was retired meanwhile.
+func (m *Manager) register(b *Backend, k Key, l Listener) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if prev := m.byKey[k]; prev != nil && prev != b {
+		prev.mu.Lock()
+		delete(prev.holders, k)
+		delete(prev.listeners, k)
+		prev.mu.Unlock()
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.retired {
+		return false
+	}
+	b.holders[k]++
+	b.listeners[k] = l
+	b.lastUsed = m.deps.Now()
+	m.byKey[k] = b
+	return true
+}
+
+// Release drops one reference taken by Acquire. It does not stop the backend;
+// that happens when it has been idle long enough.
+func (m *Manager) Release(k Key) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.byKey[k]
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.holders[k]--; b.holders[k] <= 0 {
+		delete(b.holders, k)
+		delete(b.listeners, k)
+		delete(m.byKey, k)
+	}
+}
+
+// StopProfile stops the profile's private backends and drops its references
+// to shared ones, stopping a shared backend once no profile holds it.
+func (m *Manager) StopProfile(profile string) {
+	var stop []*Backend
+	m.mu.Lock()
+	for k := range m.byKey {
+		if k.Profile == profile {
+			delete(m.byKey, k)
+		}
+	}
+	for id, b := range m.slots {
+		b.mu.Lock()
+		for k := range b.holders {
+			if k.Profile == profile {
+				delete(b.holders, k)
+				delete(b.listeners, k)
+			}
+		}
+		if (!b.shared && b.primary.Profile == profile) || (b.shared && len(b.holders) == 0 && b.running) {
+			delete(m.slots, id)
+			stop = append(stop, b)
+		}
+		b.mu.Unlock()
+	}
+	m.mu.Unlock()
+	for _, b := range stop {
+		b.stop(true)
+	}
+}
+
+// Stats lists every held or running backend, one entry per holder.
+func (m *Manager) Stats() []Stat {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Stat
+	for _, b := range m.slots {
+		b.mu.Lock()
+		for k, n := range b.holders {
+			out = append(out, Stat{Key: k, Shared: b.shared, Refs: n, Running: b.running, LastUsed: b.lastUsed})
+		}
+		if len(b.holders) == 0 && b.running {
+			out = append(out, Stat{Key: b.primary, Shared: b.shared, Running: true, LastUsed: b.lastUsed})
+		}
+		b.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Key.Profile != out[j].Key.Profile {
+			return out[i].Key.Profile < out[j].Key.Profile
+		}
+		return out[i].Key.Server < out[j].Key.Server
+	})
+	return out
+}
+
+// sweep stops idle backends and forgets stale unheld slots.
+func (m *Manager) sweep() {
+	now := m.deps.Now()
+	m.mu.Lock()
+	bs := make([]*Backend, 0, len(m.slots))
+	for _, b := range m.slots {
+		bs = append(bs, b)
+	}
+	m.mu.Unlock()
+	for _, b := range bs {
+		b.stopIfIdle(now, m.idle)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, b := range m.slots {
+		b.mu.Lock()
+		if len(b.holders) == 0 && !b.running && b.attempt == nil && now.Sub(b.lastFailure) > backoffMax {
+			delete(m.slots, id)
+		}
+		b.mu.Unlock()
+	}
+}
+
+// Close stops the sweeper and every backend; later Acquires fail.
+func (m *Manager) Close() {
+	if !m.closed.CompareAndSwap(false, true) {
+		return
+	}
+	close(m.done)
+	m.wg.Wait()
+	m.mu.Lock()
+	bs := make([]*Backend, 0, len(m.slots))
+	for _, b := range m.slots {
+		bs = append(bs, b)
+	}
+	m.slots, m.byKey = map[string]*Backend{}, map[Key]*Backend{}
+	m.mu.Unlock()
+	for _, b := range bs {
+		b.stop(true)
+	}
+}

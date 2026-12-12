@@ -3,6 +3,7 @@ package upstream_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -326,5 +327,17 @@ func TestListChangedCallback(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no list_changed callback")
+	}
+}
+
+func TestSanitizeErrorExported(t *testing.T) {
+	r := spec.Resolved{URL: secrets.NewValue("https://u:pw@host.example/mcp?token=abc123")}
+	cause := errors.New(`Post "https://u:pw@host.example/mcp?token=abc123": dial failed`)
+	err := upstream.SanitizeError("srv", r, cause)
+	if !strings.Contains(err.Error(), "srv") || strings.Contains(err.Error(), "abc123") || strings.Contains(err.Error(), "pw@") {
+		t.Fatalf("not sanitized: %v", err)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("errors.Is lost")
 	}
 }
