@@ -57,6 +57,8 @@ type Manager struct {
 	deps Deps
 	idle time.Duration
 
+	afterSlot func() // test hook
+
 	closed atomic.Bool
 	done   chan struct{}
 	wg     sync.WaitGroup
@@ -117,17 +119,23 @@ func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 	if d.Spec.Shared {
 		r, err := spec.Resolve(ctx, d.Spec, d.ProjectDir, m.deps.Resolver, m.deps.Env)
 		if err != nil {
-			return nil, err
+			return nil, resolveErr(d.Key.Server, err)
 		}
-		pre, id, stamp = &r, "s\x00"+r.SharedKey(), ""
+		pre, id, stamp = &r, "s\x00"+r.SharedKey()+"\x00"+req.ExecSHA256, ""
 	}
 	for {
 		b, err := m.slot(id, d)
 		if err != nil {
 			return nil, err
 		}
+		if m.afterSlot != nil {
+			m.afterSlot()
+		}
 		if err := b.ensure(ctx, d, req, pre, stamp); err != nil {
-			if errors.Is(err, errRetired) && !m.closed.Load() {
+			if errors.Is(err, errRetired) {
+				if m.closed.Load() {
+					return nil, ErrClosed
+				}
 				continue // slot was stopped under us; use a fresh one
 			}
 			return nil, err
@@ -188,8 +196,7 @@ func (m *Manager) Release(k Key) {
 	defer b.mu.Unlock()
 	if b.holders[k]--; b.holders[k] <= 0 {
 		delete(b.holders, k)
-		delete(b.listeners, k)
-		delete(m.byKey, k)
+		delete(m.byKey, k) // the listener stays: notifications arrive between requests
 	}
 }
 
@@ -205,13 +212,20 @@ func (m *Manager) StopProfile(profile string) {
 	}
 	for id, b := range m.slots {
 		b.mu.Lock()
+		removed := false
 		for k := range b.holders {
 			if k.Profile == profile {
 				delete(b.holders, k)
-				delete(b.listeners, k)
+				removed = true
 			}
 		}
-		if (!b.shared && b.primary.Profile == profile) || (b.shared && len(b.holders) == 0 && b.running) {
+		for k := range b.listeners {
+			if k.Profile == profile {
+				delete(b.listeners, k)
+				removed = true
+			}
+		}
+		if (!b.shared && b.primary.Profile == profile) || (b.shared && removed && len(b.holders) == 0) {
 			delete(m.slots, id)
 			stop = append(stop, b)
 		}
@@ -264,6 +278,7 @@ func (m *Manager) sweep() {
 	for id, b := range m.slots {
 		b.mu.Lock()
 		if len(b.holders) == 0 && !b.running && b.attempt == nil && now.Sub(b.lastFailure) > backoffMax {
+			b.retired = true // an Acquire still holding it retries on a fresh slot
 			delete(m.slots, id)
 		}
 		b.mu.Unlock()

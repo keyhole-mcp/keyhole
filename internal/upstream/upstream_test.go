@@ -341,3 +341,12 @@ func TestSanitizeErrorExported(t *testing.T) {
 		t.Fatal("errors.Is lost")
 	}
 }
+
+func TestSanitizeErrorDoesNotNestPrefixes(t *testing.T) {
+	r := spec.Resolved{URL: secrets.NewValue("https://host.example/mcp?token=abc123")}
+	first := upstream.SanitizeError("srv", r, errors.New("dial failed: abc123"))
+	again := upstream.SanitizeError("srv", r, first)
+	if strings.Count(again.Error(), "srv:") != 1 || !strings.HasPrefix(again.Error(), "server srv: ") {
+		t.Fatalf("got %v", again)
+	}
+}

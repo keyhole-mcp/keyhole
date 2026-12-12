@@ -80,6 +80,7 @@ func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Ha
 // errors.Is on the cause still works; the cause itself is not exposed.
 type connectError struct {
 	msg   string
+	body  string // sanitized message without the "<verb> <name>: " prefix
 	cause error
 }
 
@@ -91,6 +92,10 @@ func (e *connectError) Is(target error) bool { return errors.Is(e.cause, target)
 // userinfo from the message. errors.Is on the cause still works. Use it before
 // logging an upstream error or returning it downstream.
 func SanitizeError(name string, r spec.Resolved, err error) error {
+	var ce *connectError
+	if errors.As(err, &ce) { // already sanitized: re-prefix instead of nesting
+		return &connectError{msg: fmt.Sprintf("server %s: %s", name, ce.body), body: ce.body, cause: ce.cause}
+	}
 	return sanitize("server", name, r, err)
 }
 
@@ -122,7 +127,7 @@ func sanitize(verb, name string, r spec.Resolved, err error) error {
 			}
 		}
 	}
-	return &connectError{msg: fmt.Sprintf("%s %s: %s", verb, name, msg), cause: err}
+	return &connectError{msg: fmt.Sprintf("%s %s: %s", verb, name, msg), body: msg, cause: err}
 }
 
 func command(r spec.Resolved, exe string) (*exec.Cmd, error) {

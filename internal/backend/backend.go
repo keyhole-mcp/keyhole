@@ -43,7 +43,7 @@ type Backend struct {
 	sess        *mcp.ClientSession // current, or the last one after a stop or crash
 	running     bool
 	retired     bool
-	resolved    spec.Resolved // only for SanitizeError; never printed
+	scrub       spec.Resolved // just enough for SanitizeError (URL is redacted)
 	stamp       string
 	lastUsed    time.Time
 	connectedAt time.Time
@@ -59,6 +59,28 @@ type attempt struct {
 	done chan struct{}
 	err  error
 }
+
+// scrubOf keeps only what SanitizeError needs: whether the server is stdio and
+// its (redacted) URL. No env, args or header values are retained.
+func scrubOf(r spec.Resolved) spec.Resolved {
+	out := spec.Resolved{URL: r.URL}
+	if r.Command != "" {
+		out.Command = "stdio"
+	}
+	return out
+}
+
+// String is the server name; a Backend never prints anything else.
+func (b *Backend) String() string { return b.name }
+
+// GoString implements fmt.GoStringer.
+func (b *Backend) GoString() string { return "backend.Backend(" + b.name + ")" }
+
+// Format implements fmt.Formatter so no verb dumps fields.
+func (b *Backend) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(b.name)) }
+
+// LogValue implements slog.LogValuer.
+func (b *Backend) LogValue() slog.Value { return slog.StringValue(b.name) }
 
 // Session returns the backend's MCP session. After a crash or idle stop it
 // is the closed session, so calls fail instead of panicking; Acquire again.
@@ -87,7 +109,7 @@ func (b *Backend) Err(err error) error {
 		return nil
 	}
 	b.mu.Lock()
-	r := b.resolved
+	r := b.scrub
 	b.mu.Unlock()
 	return upstream.SanitizeError(b.name, r, err)
 }
@@ -135,6 +157,10 @@ func backoff(n int) time.Duration {
 		d *= 2
 	}
 	return min(d, backoffMax)
+}
+
+func resolveErr(server string, err error) error {
+	return fmt.Errorf("server %s: resolve: %w", server, err)
 }
 
 var errRetired = errors.New("backend stopped")
@@ -208,14 +234,16 @@ func (b *Backend) connect(ctx context.Context, d Def, req approval.Request, pre 
 	} else {
 		var err error
 		if r, err = spec.Resolve(ctx, d.Spec, d.ProjectDir, b.m.deps.Resolver, b.m.deps.Env); err != nil {
-			return fmt.Errorf("server %s: resolve: %w", d.Key.Server, err)
+			return resolveErr(d.Key.Server, err)
 		}
 	}
 	cs, err := b.m.deps.Connect(ctx, d.Key.Server, r, req.Executable, b.handlers())
 	b.mu.Lock()
 	if err != nil {
-		b.failures++
-		b.lastFailure = b.m.deps.Now()
+		if ctx.Err() == nil { // a cancelled caller is not a backend failure
+			b.failures++
+			b.lastFailure = b.m.deps.Now()
+		}
 		b.mu.Unlock()
 		return upstream.SanitizeError(d.Key.Server, r, err)
 	}
@@ -225,7 +253,7 @@ func (b *Backend) connect(ctx context.Context, d Def, req approval.Request, pre 
 		return errRetired
 	}
 	now := b.m.deps.Now()
-	b.sess, b.running, b.resolved, b.stamp = cs, true, r, stamp
+	b.sess, b.running, b.scrub, b.stamp = cs, true, scrubOf(r), stamp
 	b.connectedAt, b.lastUsed = now, now
 	b.mu.Unlock()
 	go b.watch(cs)

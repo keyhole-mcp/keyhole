@@ -2,7 +2,12 @@ package backend_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,9 +45,13 @@ type env struct {
 	connects atomic.Int32
 	exe      string
 
-	dmu    sync.Mutex
-	delays []time.Duration
-	failN  atomic.Int32 // connects to fail
+	dmu      sync.Mutex
+	delays   []time.Duration
+	failN    atomic.Int32 // connects to fail
+	hang     atomic.Bool  // connects block until ctx is done
+	stall    atomic.Bool  // After never fires
+	gate     *approval.Gate
+	resolver *secrets.Resolver
 }
 
 func (e *env) Delays() []time.Duration {
@@ -56,11 +65,17 @@ func newEnv(t *testing.T, idle time.Duration) *env {
 	e := &env{clk: &clock{t: time.Unix(1_000_000, 0)}, exe: testutil.BuildTestServer(t)}
 	e.prov = &secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": "s3cret"}}
 	e.appr = &approval.Fake{Answer: true}
+	e.resolver = secrets.NewResolver([]secrets.Provider{e.prov}, time.Minute, e.clk.Now)
+	e.gate = approval.NewGate(e.appr, config.ApprovalConfig{Headless: "deny", MaxDenials: 3}, time.Second)
 	e.m = backend.NewManager(backend.Deps{
-		Resolver: secrets.NewResolver([]secrets.Provider{e.prov}, time.Minute, e.clk.Now),
-		Gate:     approval.NewGate(e.appr, config.ApprovalConfig{Headless: "deny", MaxDenials: 3}, time.Second),
+		Resolver: e.resolver,
+		Gate:     e.gate,
 		Connect: func(ctx context.Context, name string, r spec.Resolved, exe string, h upstream.Handlers) (*mcp.ClientSession, error) {
 			e.connects.Add(1)
+			if e.hang.Load() {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
 			if e.failN.Add(-1) >= 0 {
 				return nil, errors.New("boom")
 			}
@@ -72,7 +87,9 @@ func newEnv(t *testing.T, idle time.Duration) *env {
 			e.delays = append(e.delays, d)
 			e.dmu.Unlock()
 			c := make(chan time.Time, 1)
-			c <- time.Time{}
+			if !e.stall.Load() {
+				c <- time.Time{}
+			}
 			return c
 		},
 	}, idle)
@@ -268,7 +285,9 @@ func TestBackendRestartsAfterCrash(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, callErr := b.Session().CallTool(context.Background(), &mcp.CallToolParams{Name: "crash"})
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, callErr := b.Session().CallTool(cctx, &mcp.CallToolParams{Name: "crash"})
+		cancel()
 		if callErr == nil {
 			t.Fatal("crash returned no error")
 		}
@@ -315,13 +334,33 @@ func TestBackoffWaitHonorsContext(t *testing.T) {
 	e := newEnv(t, time.Minute)
 	e.failN.Store(1)
 	d := e.def("p1", "s", false)
-	_, _ = e.m.Acquire(context.Background(), d, backend.Listener{})
-	// Replace After by a never-firing timer through a fresh manager is not
-	// possible; instead cancel before acquiring: a cancelled ctx must fail.
+	if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err == nil {
+		t.Fatal("expected failure")
+	}
+	e.stall.Store(true)
 	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		_, err := e.m.Acquire(ctx, d, backend.Listener{})
+		errc <- err
+	}()
+	for i := 0; i < 500 && len(e.Delays()) == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(e.Delays()) != 1 {
+		t.Fatal("did not enter backoff wait")
+	}
 	cancel()
-	if _, err := e.m.Acquire(ctx, d, backend.Listener{}); err == nil {
-		t.Fatal("cancelled ctx should fail")
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Acquire ignored cancellation")
+	}
+	if e.connects.Load() != 1 {
+		t.Fatalf("connects=%d", e.connects.Load())
 	}
 }
 
@@ -395,7 +434,14 @@ func TestElicitProgressListChangedRouting(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// No call in flight: decline.
+	// No call in flight: declined.
+	res0, err := b.Session().CallTool(ctx, &mcp.CallToolParams{Name: "ask_user", Arguments: map[string]any{"question": "ok?"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tc, _ := res0.Content[0].(*mcp.TextContent); tc == nil || tc.Text != "declined" {
+		t.Fatalf("zero in flight: %+v", res0.Content)
+	}
 	// Single call: routed.
 	var asked atomic.Int32
 	b.InFlight().Begin("c1", func(_ context.Context, p *mcp.ElicitParams) (*mcp.ElicitResult, error) {
@@ -443,5 +489,195 @@ func TestElicitProgressListChangedRouting(t *testing.T) {
 	}
 	if lc.Load() == 0 {
 		t.Fatal("list_changed not delivered")
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met")
+}
+
+func TestBackendFormattingLeaksNoSecrets(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	b, err := e.m.Acquire(context.Background(), e.def("p1", "s", false), backend.Listener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "b", b, "any", slog.AnyValue(b))
+	j, _ := json.Marshal(b)
+	for _, out := range []string{
+		fmt.Sprintf("%v", b), fmt.Sprintf("%+v", b), fmt.Sprintf("%#v", b), buf.String(), string(j),
+	} {
+		if strings.Contains(out, "s3cret") {
+			t.Fatalf("secret leaked: %.200s", out)
+		}
+	}
+	if !strings.Contains(buf.String(), "s") {
+		t.Fatal("no name logged")
+	}
+}
+
+func TestSweepRetiresDiscardedSlot(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d := e.def("p1", "s", false)
+	once := true
+	e.m.SetAfterSlot(func() {
+		if once {
+			once = false
+			e.clk.Advance(time.Hour)
+			e.m.Sweep() // discards the fresh, still-unused slot
+		}
+	})
+	b, err := e.m.Acquire(context.Background(), d, backend.Listener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := e.m.Stats(); len(st) != 1 || !st[0].Running {
+		t.Fatalf("backend not tracked: %+v", st)
+	}
+	sess := b.Session()
+	e.m.Close()
+	if _, err := sess.ListTools(context.Background(), nil); err == nil {
+		t.Fatal("process outlived Close")
+	}
+}
+
+func TestAcquireRacingCloseReturnsErrClosed(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	e.m.SetAfterSlot(func() { e.m.Close() })
+	_, err := e.m.Acquire(context.Background(), e.def("p1", "s", false), backend.Listener{})
+	if err != backend.ErrClosed {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestListenerSurvivesRelease(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	var lc atomic.Int32
+	d := e.def("p1", "s", false)
+	b, err := e.m.Acquire(context.Background(), d, backend.Listener{ListChanged: func(string) { lc.Add(1) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m.Release(d.Key)
+	if _, err := b.Session().CallTool(context.Background(), &mcp.CallToolParams{Name: "add_tool"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return lc.Load() > 0 })
+	// StopProfile removes it.
+	e.m.StopProfile("p1")
+}
+
+func TestErrorsCarryOneServerPrefix(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	ctx := context.Background()
+	// Connect error that is already sanitized by upstream.Connect.
+	httpSpec := backend.Def{Key: backend.Key{Profile: "p1", Server: "web"}, ProjectDir: "/tmp",
+		Spec: spec.Server{URL: "http://127.0.0.1:1/mcp"}}
+	// Fresh manager using the real upstream.Connect.
+	m := backend.NewManager(backend.Deps{Gate: e.gate, Resolver: e.resolver}, time.Minute)
+	defer m.Close()
+	_, err := m.Acquire(ctx, httpSpec, backend.Listener{})
+	if err == nil || !strings.HasPrefix(err.Error(), "server web: ") || strings.Count(err.Error(), "server web:") != 1 || strings.Contains(err.Error(), "connect web:") {
+		t.Fatalf("connect err: %v", err)
+	}
+	// Resolve errors, private and shared, read alike.
+	for _, shared := range []bool{false, true} {
+		d := e.def("p1", "r", shared)
+		d.Spec.Env = map[string]string{"K": "${keyring:missing}"}
+		_, err := e.m.Acquire(ctx, d, backend.Listener{})
+		if err == nil || !strings.HasPrefix(err.Error(), "server r: resolve: ") || strings.Count(err.Error(), "server r:") != 1 {
+			t.Fatalf("shared=%v resolve err: %v", shared, err)
+		}
+	}
+}
+
+func TestCancelledConnectIsNotAFailure(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d := e.def("p1", "s", false)
+	e.hang.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { _, err := e.m.Acquire(ctx, d, backend.Listener{}); errc <- err }()
+	waitFor(t, func() bool { return e.connects.Load() == 1 })
+	cancel()
+	if err := <-errc; err == nil {
+		t.Fatal("expected error")
+	}
+	e.hang.Store(false)
+	if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Delays(); len(got) != 0 {
+		t.Fatalf("backoff after cancelled connect: %v", got)
+	}
+}
+
+func TestStopProfileOnlyTouchesItsSharedBackends(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	ctx := context.Background()
+	a := e.def("p1", "a", true)
+	b := e.def("p2", "b", true)
+	b.Spec.Env = map[string]string{"K": "${keyring:tok}", "X": "2"} // different shared identity
+	if _, err := e.m.Acquire(ctx, a, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	bb, err := e.m.Acquire(ctx, b, backend.Listener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m.Release(b.Key) // running, zero holders
+	e.m.StopProfile("p1")
+	if _, err := bb.Session().ListTools(ctx, nil); err != nil {
+		t.Fatalf("unrelated shared backend was stopped: %v", err)
+	}
+	found := false
+	for _, s := range e.m.Stats() {
+		if s.Key == b.Key && s.Running {
+			found = true
+		}
+		if s.Key.Profile == "p1" {
+			t.Fatalf("p1 left: %+v", s)
+		}
+	}
+	if !found {
+		t.Fatal("shared backend of p2 not running")
+	}
+}
+
+func TestSharedRestartsWhenExecutableChanges(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	data, err := os.ReadFile(e.exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	v1, v2, link := filepath.Join(dir, "v1"), filepath.Join(dir, "v2"), filepath.Join(dir, "srv")
+	if err := os.WriteFile(v1, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v2, append(append([]byte{}, data...), 0), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := e.def("p1", "s", true)
+	d.Spec.Command = link
+	for _, v := range []string{v1, v2} {
+		_ = os.Remove(link)
+		if err := os.Symlink(v, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.connects.Load() != 2 {
+		t.Fatalf("connects=%d, shared backend kept running a changed executable", e.connects.Load())
 	}
 }
