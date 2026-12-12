@@ -61,6 +61,7 @@ Environment="PATH=/usr/bin:/home/u/.local/bin"
 ExecStart=/opt/keyhole/keyhole daemon
 Restart=on-failure
 RestartSec=2
+LimitCORE=0
 [Install]
 WantedBy=default.target
 `
@@ -143,6 +144,8 @@ func TestRenderPlist(t *testing.T) {
 		"<string>/opt/a&amp;b/&lt;keyhole&gt;</string>",
 		"<string>daemon</string>",
 		"<key>RunAtLoad</key>", "<key>KeepAlive</key>",
+		"<key>SoftResourceLimits</key>\n\t<dict>\n\t\t<key>Core</key>\n\t\t<integer>0</integer>\n\t</dict>",
+		"<key>HardResourceLimits</key>\n\t<dict>\n\t\t<key>Core</key>\n\t\t<integer>0</integer>\n\t</dict>",
 		"<key>PATH</key>", "<string>/usr/bin:/opt/x&amp;y</string>",
 		"<key>StandardOutPath</key>", "<key>StandardErrorPath</key>",
 		"/Users/u/Library/Logs/keyhole.log",

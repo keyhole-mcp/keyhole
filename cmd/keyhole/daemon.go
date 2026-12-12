@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/mahe-fi/keyhole/internal/config"
 	"github.com/mahe-fi/keyhole/internal/daemon"
+	"github.com/mahe-fi/keyhole/internal/harden"
 )
 
 // applyTesting is set only by integration builds (testing_integration.go); it
@@ -31,6 +33,9 @@ func newDaemonCmd() *cobra.Command {
 		Short: "Run the keyhole daemon in the foreground",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := harden.Process(); err != nil {
+				return fmt.Errorf("harden daemon process: %w", err)
+			}
 			path, err := configPath(cmd)
 			if err != nil {
 				return err

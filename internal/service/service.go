@@ -157,7 +157,7 @@ func renderSystemd(exe, pathEnv string) ([]byte, error) {
 		fmt.Fprintf(&b, "Environment=%s\n", quoteSystemd("PATH="+pathEnv, false, true))
 	}
 	fmt.Fprintf(&b, "ExecStart=%s daemon\n", quoteSystemd(exe, true, false))
-	b.WriteString("Restart=on-failure\nRestartSec=2\n[Install]\nWantedBy=default.target\n")
+	b.WriteString("Restart=on-failure\nRestartSec=2\nLimitCORE=0\n[Install]\nWantedBy=default.target\n")
 	return []byte(b.String()), nil
 }
 
@@ -186,6 +186,9 @@ func renderPlist(exe, pathEnv, logPath string) ([]byte, error) {
 	str("Label", launchLabel)
 	fmt.Fprintf(&b, "\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>%s</string>\n\t\t<string>daemon</string>\n\t</array>\n", xmlEscape(exe))
 	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n")
+	for _, k := range []string{"SoftResourceLimits", "HardResourceLimits"} {
+		fmt.Fprintf(&b, "\t<key>%s</key>\n\t<dict>\n\t\t<key>Core</key>\n\t\t<integer>0</integer>\n\t</dict>\n", k)
+	}
 	if pathEnv != "" {
 		fmt.Fprintf(&b, "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>PATH</key>\n\t\t<string>%s</string>\n\t</dict>\n", xmlEscape(pathEnv))
 	}
