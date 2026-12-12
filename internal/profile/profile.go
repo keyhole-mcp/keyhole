@@ -1,0 +1,127 @@
+// Package profile persists per-project profiles (unresolved specs, endpoint
+// token, lifecycle metadata) so endpoint URLs and tokens survive restarts.
+package profile
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mahe-fi/keyhole/internal/spec"
+)
+
+// Profile is one project's server set and endpoint credential. Spec holds
+// secret references only. Token is an endpoint credential and must never be
+// logged.
+type Profile struct {
+	ID         string    `json:"id"`
+	ProjectDir string    `json:"projectDir"`
+	Token      string    `json:"token"`
+	Harness    string    `json:"harness"`
+	Spec       spec.File `json:"spec"`
+	Managed    []string  `json:"managed"` // names emitted into the harness file
+	LastUsed   time.Time `json:"lastUsed"`
+	Updated    time.Time `json:"updated"`
+}
+
+// ID returns "<sanitized basename>-<8 hex of sha256(realpath)>" for projectDir.
+func ID(projectDir string) (string, error) {
+	abs, err := filepath.Abs(projectDir)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("resolve project dir: %w", err)
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(filepath.Base(real)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	name := b.String()
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	sum := sha256.Sum256([]byte(real))
+	return name + "-" + hex.EncodeToString(sum[:])[:8], nil
+}
+
+// NewToken returns 32 random bytes, base64url without padding.
+func NewToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Diff compares server names of two specs; changed means same name with a
+// different Server.Hash(). Results are sorted.
+func Diff(old, new spec.File) (added, removed, changed []string) {
+	for n, s := range new.MCPServers {
+		o, ok := old.MCPServers[n]
+		switch {
+		case !ok:
+			added = append(added, n)
+		case o.Hash() != s.Hash():
+			changed = append(changed, n)
+		}
+	}
+	for n := range old.MCPServers {
+		if _, ok := new.MCPServers[n]; !ok {
+			removed = append(removed, n)
+		}
+	}
+	sort.Strings(added)
+	sort.Strings(removed)
+	sort.Strings(changed)
+	return
+}
+
+// Prunable reports whether the project dir is gone or the profile is unused
+// for longer than maxAge.
+func Prunable(p Profile, now time.Time, maxAge time.Duration) bool {
+	if _, err := os.Stat(p.ProjectDir); err != nil {
+		return true
+	}
+	return now.Sub(p.LastUsed) > maxAge
+}
+
+func (p Profile) clone() Profile {
+	p.Managed = append([]string(nil), p.Managed...)
+	f := spec.File{}
+	if p.Spec.MCPServers != nil {
+		f.MCPServers = make(map[string]spec.Server, len(p.Spec.MCPServers))
+		for n, s := range p.Spec.MCPServers {
+			s.Args = append([]string(nil), s.Args...)
+			s.EnvFrom = append([]string(nil), s.EnvFrom...)
+			s.Env = copyMap(s.Env)
+			s.Headers = copyMap(s.Headers)
+			f.MCPServers[n] = s
+		}
+	}
+	p.Spec = f
+	return p
+}
+
+func copyMap(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	o := make(map[string]string, len(m))
+	for k, v := range m {
+		o[k] = v
+	}
+	return o
+}

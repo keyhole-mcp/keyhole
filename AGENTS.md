@@ -27,6 +27,7 @@ internal/upstream/  MCP client connections to backends (stdio process, Streamabl
 internal/backend/   backend manager: lazy start, per-profile isolation, sharing, idle stop, crash restart
 internal/proxy/     per-(profile, server) MCP server: mirroring, forwarding, elicitation translation, progress
 internal/dataplane/ local Streamable HTTP data plane: routing, bearer token, Host/Origin checks, stateless/stateful routing
+internal/profile/   profile store (specs with refs, endpoint token, lifecycle), ids, diff, prune
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
 internal/testutil/  shared test helpers (BuildTestServer)
 documentation/      architecture.md and adr/

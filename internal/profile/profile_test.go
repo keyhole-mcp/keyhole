@@ -1,0 +1,233 @@
+package profile
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mahe-fi/keyhole/internal/spec"
+)
+
+func TestProfileIDSymlinkAndSpaces(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "My Proj ü")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id, err := ID(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(id, "my-proj-") {
+		t.Fatalf("id %q", id)
+	}
+	if !regexp.MustCompile(`-[0-9a-f]{8}$`).MatchString(id) {
+		t.Fatalf("id %q lacks hash suffix", id)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	id2, err := ID(link)
+	if err != nil || id2 != id {
+		t.Fatalf("symlink id %q err %v want %q", id2, err, id)
+	}
+	other := filepath.Join(root, "x", "My Proj ü")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id3, _ := ID(other)
+	if id3 == id {
+		t.Fatal("different dirs same id")
+	}
+	if _, err := ID(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("want error for missing dir")
+	}
+}
+
+func TestProfileIDLongBasename(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), strings.Repeat("A", 80))
+	os.Mkdir(dir, 0o700)
+	id, err := ID(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(id) != 32+1+8 || !strings.HasPrefix(id, strings.Repeat("a", 32)+"-") {
+		t.Fatalf("id %q", id)
+	}
+}
+
+const ref = "${op://Vault/Item/field}"
+
+func sample() Profile {
+	return Profile{
+		ID: "p-12345678", ProjectDir: "/x", Token: "tok", Harness: "claude",
+		Spec: spec.File{MCPServers: map[string]spec.Server{
+			"a": {Command: "cmd", Args: []string{"1"}, Env: map[string]string{"K": ref}},
+		}},
+		Managed: []string{"a"},
+		Updated: time.Unix(100, 0).UTC(),
+	}
+}
+
+func TestStoreRoundTripAndPerms(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", "profiles.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(sample()); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v err %v", fi.Mode(), err)
+	}
+	di, _ := os.Stat(filepath.Dir(path))
+	if di.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", di.Mode())
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), ref) || strings.Contains(string(raw), "s3cret-value") {
+		t.Fatalf("file content unexpected")
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s2.Get("p-12345678")
+	if !ok || !reflect.DeepEqual(got, sample()) {
+		t.Fatalf("got %+v", got)
+	}
+	if err := s2.Delete("p-12345678"); err != nil {
+		t.Fatal(err)
+	}
+	s3, _ := Open(path)
+	if len(s3.List()) != 0 {
+		t.Fatal("not deleted")
+	}
+}
+
+func TestOpenCorruptFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	os.WriteFile(path, []byte("{nope"), 0o600)
+	if _, err := Open(path); err == nil {
+		t.Fatal("want error")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{nope" {
+		t.Fatal("corrupt file modified")
+	}
+}
+
+func TestGetListReturnCopies(t *testing.T) {
+	s, _ := Open(filepath.Join(t.TempDir(), "p.json"))
+	s.Put(sample())
+	g, _ := s.Get("p-12345678")
+	g.Managed[0] = "zzz"
+	g.Spec.MCPServers["a"] = spec.Server{Command: "evil"}
+	g.Spec.MCPServers["new"] = spec.Server{}
+	l := s.List()
+	l[0].Managed[0] = "yyy"
+	l[0].Spec.MCPServers["a"].Env["K"] = "mut"
+	g2, _ := s.Get("p-12345678")
+	if !reflect.DeepEqual(g2, sample()) {
+		t.Fatalf("internal state mutated: %+v", g2)
+	}
+	// Put must copy too.
+	p := sample()
+	s.Put(p)
+	p.Managed[0] = "q"
+	p.Spec.MCPServers["a"].Env["K"] = "q"
+	g3, _ := s.Get("p-12345678")
+	if !reflect.DeepEqual(g3, sample()) {
+		t.Fatal("put aliasing")
+	}
+}
+
+func TestTouchThrottleAndFlush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.json")
+	s, _ := Open(path)
+	s.Put(sample())
+	base := time.Unix(1000, 0).UTC()
+	now := base
+	s.now = func() time.Time { return now }
+	s.Touch("nope", base) // no-op
+	s.Touch("p-12345678", base)
+	read := func() Profile {
+		s2, _ := Open(path)
+		p, _ := s2.Get("p-12345678")
+		return p
+	}
+	// First touch persists (no prior persist within a minute of base? lastSave was Put at real time).
+	s.Flush()
+	if !read().LastUsed.Equal(base) {
+		t.Fatalf("flush did not persist: %v", read().LastUsed)
+	}
+	now = base.Add(10 * time.Second)
+	t1 := base.Add(10 * time.Second)
+	s.Touch("p-12345678", t1)
+	if g, _ := s.Get("p-12345678"); !g.LastUsed.Equal(t1) {
+		t.Fatal("memory not updated")
+	}
+	if !read().LastUsed.Equal(base) {
+		t.Fatal("persisted too soon")
+	}
+	now = base.Add(2 * time.Minute)
+	t2 := now
+	s.Touch("p-12345678", t2)
+	if !read().LastUsed.Equal(t2) {
+		t.Fatal("not persisted after a minute")
+	}
+	now = now.Add(time.Second)
+	t3 := now
+	s.Touch("p-12345678", t3)
+	if read().LastUsed.Equal(t3) {
+		t.Fatal("persisted too soon")
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if !read().LastUsed.Equal(t3) {
+		t.Fatal("flush did not persist pending")
+	}
+}
+
+func TestDiff(t *testing.T) {
+	mk := func(m map[string]string) spec.File {
+		f := spec.File{MCPServers: map[string]spec.Server{}}
+		for k, v := range m {
+			f.MCPServers[k] = spec.Server{Command: v}
+		}
+		return f
+	}
+	a, r, c := Diff(mk(map[string]string{"keep": "x", "gone": "x", "chg": "x"}), mk(map[string]string{"keep": "x", "new": "x", "chg": "y"}))
+	if !reflect.DeepEqual(a, []string{"new"}) || !reflect.DeepEqual(r, []string{"gone"}) || !reflect.DeepEqual(c, []string{"chg"}) {
+		t.Fatalf("%v %v %v", a, r, c)
+	}
+}
+
+func TestPrunable(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	age := 30 * 24 * time.Hour
+	if !Prunable(Profile{ProjectDir: filepath.Join(dir, "missing"), LastUsed: now}, now, age) {
+		t.Fatal("missing dir")
+	}
+	if Prunable(Profile{ProjectDir: dir, LastUsed: now.Add(-time.Hour)}, now, age) {
+		t.Fatal("recent")
+	}
+	if !Prunable(Profile{ProjectDir: dir, LastUsed: now.Add(-31 * 24 * time.Hour)}, now, age) {
+		t.Fatal("old")
+	}
+}
+
+func TestTokenUnique(t *testing.T) {
+	a, b := NewToken(), NewToken()
+	if a == b || len(a) != 43 || strings.ContainsAny(a, "+/=") {
+		t.Fatalf("%q %q", a, b)
+	}
+}
