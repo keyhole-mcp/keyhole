@@ -19,6 +19,7 @@ internal/paths/     platform config/state/runtime directories
 internal/config/    daemon TOML config (defaults, validation)
 internal/subst/     ${scheme:ref} secret reference parsing and expansion
 internal/secrets/   secret Value (redacted), provider registry, TTL-cached Resolver, test Fake
+internal/secrets/onepassword/  1Password provider (op, op-env) over the official SDK
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh
 .githooks/          commit-msg, pre-commit (POSIX sh)

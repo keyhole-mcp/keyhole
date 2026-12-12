@@ -6,3 +6,4 @@ ADRs use the format in [0000-template.md](0000-template.md). They are never rewr
 | --- | --- | --- |
 | [0001](0001-semver-via-semantic-release.md) | SemVer via semantic-release, Conventional Commits and git hooks | Accepted |
 | [0002](0002-explicit-scheme-references.md) | Explicit scheme references, no bare variables | Accepted |
+| [0003](0003-pluggable-providers-native-1password.md) | Pluggable providers; native 1Password integration | Accepted |
