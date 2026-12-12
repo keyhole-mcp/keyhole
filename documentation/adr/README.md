@@ -11,3 +11,4 @@ ADRs use the format in [0000-template.md](0000-template.md). They are never rewr
 | [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted |
 | [0006](0006-approvals-in-memory-only.md) | Approvals held in memory only | Accepted |
 | [0007](0007-protocol-aware-proxy.md) | Protocol-aware proxy with elicitation translation | Accepted |
+| [0008](0008-per-profile-endpoints.md) | Per-profile endpoints, bearer token, Host/Origin checks, dual handler routing | Accepted |
