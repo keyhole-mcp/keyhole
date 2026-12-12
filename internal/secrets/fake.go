@@ -51,3 +51,11 @@ func (f *Fake) ResolveSet(_ context.Context, ref string) (map[string]Value, erro
 	}
 	return out, nil
 }
+
+// CallCount returns Calls under the lock. Prefer it to reading Calls directly
+// whenever other goroutines may still be resolving.
+func (f *Fake) CallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Calls
+}

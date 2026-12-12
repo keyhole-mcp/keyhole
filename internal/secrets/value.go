@@ -9,15 +9,22 @@ import (
 
 const redacted = "[REDACTED]"
 
+// Value holds a secret behind a pointer so reflection-based printing of
+// unexported fields shows an address, never the plaintext.
 // Value holds a secret. Every formatting path prints [REDACTED]; Reveal is the
 // only plaintext accessor.
-type Value struct{ s string }
+type Value struct{ p *string }
 
 // NewValue wraps a plaintext secret.
-func NewValue(s string) Value { return Value{s: s} }
+func NewValue(s string) Value { return Value{p: &s} }
 
 // Reveal returns the plaintext.
-func (v Value) Reveal() string { return v.s }
+func (v Value) Reveal() string {
+	if v.p == nil {
+		return ""
+	}
+	return *v.p
+}
 
 // String returns the redaction marker.
 func (Value) String() string { return redacted }
