@@ -1,4 +1,4 @@
-# 0014. Vendor Go dependencies
+# 0013. Vendor Go dependencies
 
 Status: Accepted
 

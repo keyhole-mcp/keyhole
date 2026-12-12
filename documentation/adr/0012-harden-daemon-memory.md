@@ -1,4 +1,4 @@
-# 0013. Harden daemon memory
+# 0012. Harden daemon memory
 
 Status: Accepted
 

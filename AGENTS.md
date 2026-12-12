@@ -92,7 +92,7 @@ Update this section whenever a package or directory is added or removed.
 
 ## Dependencies
 
-- Dependencies are vendored (ADR 0014). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
+- Dependencies are vendored (ADR 0013). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
 - Never hand-edit `vendor/`. CI fails if `vendor/` differs from `go.mod`/`go.sum`.
 - `go.mod`: the `go` directive is major.minor only (`go 1.27`); the exact toolchain is the `toolchain` directive (`toolchain go1.27.5`). CI's setup-go reads the `toolchain` line. Bump the toolchain there, never in the `go` line.
 

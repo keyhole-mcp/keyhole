@@ -1,6 +1,6 @@
 # 0005. Threat model tiers and the GUI approval gate
 
-Status: Accepted. Amended by 0012
+Status: Accepted
 
 ## Context
 
@@ -9,7 +9,7 @@ keyhole must keep secrets out of files and git, and must not become a secret ora
 ## Decision
 
 - Guarantees come in two tiers. Without a sandbox: no secrets in files, secrets resolve only for user-approved specs, the harness file holds no secrets, 1Password still demands its own per-app authorization. Only with a sandbox: hidden backend env, unreadable keyring items, tamper-proof daemon files. A determined same-UID attacker can defeat any user-space daemon; the gate stops opportunistic exfiltration.
-- Before any secret is resolved for a server spec, a native GUI dialog (osascript, zenity or kdialog) asks the human. The dialog shows project, command, args, cwd, executable with a sha256 prefix and the reference names (never values). Dialog text is sanitized (control characters stripped, lines and lists truncated) and rendered without markup.
+- Every stdio server, with or without secret references, and every server that references secrets goes through the gate before it starts or any secret is resolved: a native GUI dialog (osascript, zenity or kdialog) asks the human. Gating every local process means reaching the control socket never starts a command without a dialog. Remote HTTP servers without references start no process and hold no secrets, so they skip the gate. The check runs at apply time and on every backend acquire. The dialog shows project, command, args, cwd, executable with a sha256 prefix and the reference names (never values), or "no secret references". Dialog text is sanitized (control characters stripped, lines and lists truncated) and rendered without markup.
 - Stdio executables are pinned: the approval key is profile, server, spec hash and the executable's sha256. Launchers and interpreters (npx, node, python, sh, ...) cannot be pinned and trigger an explicit warning.
 - Only an explicit Deny counts toward the rate limit: after 3 denials of the same key the gate answers `ErrAutoDenied` without asking. Timeouts and a missing GUI are not denials.
 - Without a GUI, `approval.headless = "deny"` (default) refuses; `"cli"` queues requests until approved from the command line.
@@ -20,8 +20,9 @@ keyhole must keep secrets out of files and git, and must not become a secret ora
 
 - `headless = "cli"` gives no protection against an unsandboxed agent: the agent can run the same CLI command to approve its own request. It exists for headless hosts where no human-facing dialog is possible.
 - `Revoke` through the control socket resets denial counters; any same-UID caller can do it, so the rate limit only slows opportunistic abuse.
+- Backend stderr is logged at info, so a backend that prints a secret to stderr puts it in the daemon log on disk; `log_level = "warn"` drops those lines.
 - The executable is hashed and later executed in separate steps. The backend must exec `Request.Executable` (the hashed, symlink-resolved path); a same-UID attacker can still swap the file between hashing and exec.
 
 ## Consequences
 
-Secret use needs a human present, and a swapped binary or edited spec re-prompts. Headless hosts need `cli` mode. Launcher-based servers get weaker pinning, which the dialog states.
+Secret use and every local process need a human present: one dialog per stdio server per daemon start, including servers without secrets. A swapped binary or edited spec re-prompts. Headless hosts need `cli` mode. Launcher-based servers get weaker pinning, which the dialog states.

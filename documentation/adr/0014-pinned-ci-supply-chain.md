@@ -1,4 +1,4 @@
-# 0015. Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive
+# 0014. Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive
 
 Status: Accepted
 
