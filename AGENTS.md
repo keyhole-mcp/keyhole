@@ -114,6 +114,26 @@ Update this section whenever a package or directory is added or removed.
 - Prefer official `actions/*` actions. Do not add wrapper actions that install unpinned packages at run time; pin such tools in a lockfile instead.
 - When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
 
+## Review process
+
+Every change is reviewed by an independent reviewer before it is pushed: a human, or a separate agent session that did not write the change and starts without the author's conversation. Self-review and green CI do not replace it. This applies to small follow-up fixes as much as to features.
+
+1. **Scope.** Record the base commit before starting (`BASE=$(git rev-parse HEAD)`). The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
+2. **Package.** Give the reviewer the change as a file, not pasted text: `git log --oneline BASE..HEAD`, `git diff --stat BASE..HEAD` and `git diff -U10 BASE..HEAD -- ':!vendor'`, plus the requirement being implemented. Review dependency bumps through `go.mod`/`go.sum` and the release notes of the bumped module, not the full `vendor/` diff.
+3. **What the reviewer checks.**
+   - The change does what was asked, and nothing that was not.
+   - Secret-handling rules (above): no plaintext outside the allowed places, nothing secret in errors, logs, tests or fixtures.
+   - Security boundaries: the approval gate covers every path that resolves secrets or starts a local process; the data plane, control socket and harness files stay as documented.
+   - Tests: written first, fail without the change, exercise behaviour rather than grep source, cover error paths; concurrency changes pass `-race` repeatedly (`-count=50`).
+   - CI and release changes: actions pinned per the GitHub Actions rules, every pinned SHA matches its tag, the workflow still reaches the release path it is meant to.
+   - Docs updated per the documentation rules, and accurate.
+4. **Findings** are graded Critical, Important or Minor, each with file:line and a concrete failure scenario. Critical and Important are fixed before pushing. Minor ones are fixed or listed in the pull request description.
+5. **Fixes are re-reviewed.** A fix round gets its own review of the fix range only (`FIX_BASE..HEAD`), checking that each finding is resolved and nothing new broke. A reviewer's out-of-scope observations are recorded in the pull request, not folded into the fix.
+6. **Before merging to `main`,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging triggers a release, so this review also confirms the release workflow is ready.
+7. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and manual checks still to do.
+
+Documentation-only typo fixes may skip step 1–5; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
+
 ## Commit rules
 
 - Conventional Commits only: `<type>(<scope>)!: <description>` with types feat, fix, perf, refactor, docs, test, build, ci, chore, revert, style. The `commit-msg` hook enforces it.
@@ -133,4 +153,5 @@ Update this section whenever a package or directory is added or removed.
 - Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet`, gofmt and `make lint` clean.
 - No secrets in code, logs or tests.
 - Docs updated per the rules above.
+- Independently reviewed per the review process, with Critical and Important findings fixed and re-reviewed.
 - Final message lists which docs were touched, or says why none apply.
