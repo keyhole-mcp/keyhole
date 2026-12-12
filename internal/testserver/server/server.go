@@ -75,6 +75,17 @@ func New() *mcp.Server {
 			return text(os.Getenv(in.Name)), nil, nil
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "argv0", Description: "return os.Args[0]"},
+		func(context.Context, *mcp.CallToolRequest, empty) (*mcp.CallToolResult, any, error) {
+			return text(os.Args[0]), nil, nil
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "cwd", Description: "return the working directory"},
+		func(context.Context, *mcp.CallToolRequest, empty) (*mcp.CallToolResult, any, error) {
+			d, err := os.Getwd()
+			return text(d), nil, err
+		})
+
 	// ask_user: protocol 2026-07-28 style. The SDK fulfils the input request
 	// on the server side for older clients.
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_user", Description: "elicit an answer from the user"},

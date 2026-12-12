@@ -1,12 +1,18 @@
 package upstream_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,13 +85,177 @@ func TestStdioElicitHandlerCalled(t *testing.T) {
 	}
 }
 
-func TestConnectDoesNotPinProtocolVersion(t *testing.T) {
-	src, err := os.ReadFile("upstream.go")
+func TestNegotiatesNewestProtocolVersion(t *testing.T) {
+	cs := stdio(t, upstream.Handlers{})
+	want := mcp.SupportedProtocolVersions()[0]
+	if got := cs.InitializeResult().ProtocolVersion; got != want {
+		t.Fatalf("protocol version %q, want %q", got, want)
+	}
+}
+
+func TestStdioNilEnvDoesNotInheritDaemonEnv(t *testing.T) {
+	t.Setenv("KEYHOLE_TEST_SENTINEL", "leaked")
+	cs := stdio(t, upstream.Handlers{}) // no env at all
+	if got := callText(t, cs, "echo_env", map[string]any{"name": "KEYHOLE_TEST_SENTINEL"}); got != "" {
+		t.Fatalf("child inherited daemon env: %q", got)
+	}
+}
+
+func TestStdioLookPathFallbackAndArgv0(t *testing.T) {
+	exe := testutil.BuildTestServer(t)
+	t.Setenv("PATH", filepath.Dir(exe))
+	cs, err := upstream.Connect(context.Background(), "test",
+		spec.Resolved{Command: filepath.Base(exe)}, "", upstream.Handlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(src), "ProtocolVersion") {
-		t.Fatal("upstream.go must not pin a protocol version")
+	defer cs.Close()
+	if got := callText(t, cs, "argv0", nil); got != filepath.Base(exe) {
+		t.Fatalf("argv0 = %q", got)
+	}
+}
+
+func TestStdioArgv0StaysCommandWhenExeGiven(t *testing.T) {
+	exe := testutil.BuildTestServer(t)
+	cs, err := upstream.Connect(context.Background(), "test",
+		spec.Resolved{Command: "my-command"}, exe, upstream.Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	if got := callText(t, cs, "argv0", nil); got != "my-command" {
+		t.Fatalf("argv0 = %q", got)
+	}
+}
+
+func TestStdioCwd(t *testing.T) {
+	exe := testutil.BuildTestServer(t)
+	dir := t.TempDir()
+	cs, err := upstream.Connect(context.Background(), "test",
+		spec.Resolved{Command: exe, Cwd: dir}, exe, upstream.Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	want, _ := filepath.EvalSymlinks(dir)
+	got, _ := filepath.EvalSymlinks(callText(t, cs, "cwd", nil))
+	if got != want {
+		t.Fatalf("cwd = %q, want %q", got, want)
+	}
+}
+
+type logSink struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logSink) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *logSink) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func captureLogs(t *testing.T) *logSink {
+	t.Helper()
+	sink := &logSink{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(sink, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return sink
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStderrGoesToSlog(t *testing.T) {
+	sink := captureLogs(t)
+	stdio(t, upstream.Handlers{})
+	waitFor(t, "stderr line", func() bool {
+		out := sink.String()
+		return strings.Contains(out, "testserver: started") && strings.Contains(out, "server=test")
+	})
+}
+
+func TestStderrTrailingLineFlushedOnExit(t *testing.T) {
+	sink := captureLogs(t)
+	cs := stdio(t, upstream.Handlers{}, "KEYHOLE_TESTSERVER_MODE=partial-stderr")
+	_ = cs.Close()
+	waitFor(t, "trailing stderr line", func() bool { return strings.Contains(sink.String(), "no newline") })
+}
+
+func TestStdioCrashEndsSession(t *testing.T) {
+	cs := stdio(t, upstream.Handlers{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "crash"}); err == nil {
+		t.Fatal("expected error from crashed call")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("crash was not reported promptly")
+	}
+	done := make(chan struct{})
+	go func() { _ = cs.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("session did not end after crash")
+	}
+}
+
+func TestConnectFailureReapsChild(t *testing.T) {
+	defer upstream.SetTerminateDuration(200 * time.Millisecond)()
+	exe := testutil.BuildTestServer(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := upstream.Connect(ctx, "bad", spec.Resolved{Command: exe, Env: []string{
+		"KEYHOLE_TESTSERVER_MODE=garbage", "KEYHOLE_TESTSERVER_PIDFILE=" + pidFile,
+	}}, exe, upstream.Handlers{})
+	if err == nil {
+		t.Fatal("expected connect error")
+	}
+	b, rerr := os.ReadFile(pidFile)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	waitFor(t, "child to be gone", func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+func TestHTTPConnectErrorDoesNotLeakURL(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = upstream.Connect(ctx, "web", spec.Resolved{
+		URL: secrets.NewValue("http://" + addr + "/mcp?token=SECRET"),
+	}, "", upstream.Handlers{})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("error leaks URL: %v", err)
+	}
+	if !strings.Contains(err.Error(), "web") {
+		t.Fatalf("error should name the server: %v", err)
 	}
 }
 

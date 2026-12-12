@@ -3,17 +3,28 @@
 package upstream
 
 import (
-	"bytes"
+	"bufio"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mahe-fi/keyhole/internal/spec"
 	"github.com/mahe-fi/keyhole/internal/version"
 )
+
+// terminateDuration is the stdio shutdown grace period before SIGTERM.
+var terminateDuration = 5 * time.Second
 
 // Handlers receive server-initiated traffic from the backend. Nil fields are
 // ignored.
@@ -40,21 +51,74 @@ func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Ha
 
 	var t mcp.Transport
 	if r.Command != "" {
-		cmd, err := command(name, r, exe)
+		cmd, err := command(r, exe)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("connect %s: %w", name, err)
 		}
-		t = &mcp.CommandTransport{Command: cmd}
+		t = &stderrTransport{
+			inner: &mcp.CommandTransport{Command: cmd, TerminateDuration: terminateDuration},
+			cmd:   cmd,
+			log:   slog.With("server", name),
+		}
 	} else {
 		t = &mcp.StreamableClientTransport{
 			Endpoint:   r.URL.Reveal(),
 			HTTPClient: &http.Client{Transport: headerRT{base: http.DefaultTransport, headers: r.Headers}},
 		}
 	}
-	return client.Connect(ctx, t, nil)
+	// On failure the SDK closes the session, which terminates and reaps a
+	// stdio child.
+	cs, err := client.Connect(ctx, t, nil)
+	if err != nil {
+		return nil, sanitize(name, r, err)
+	}
+	return cs, nil
 }
 
-func command(name string, r spec.Resolved, exe string) (*exec.Cmd, error) {
+// connectError names the server instead of echoing the underlying error text,
+// which for HTTP backends embeds the request URL (and so possibly a token).
+// errors.Is on the cause still works; the cause itself is not exposed.
+type connectError struct {
+	msg   string
+	cause error
+}
+
+func (e *connectError) Error() string        { return e.msg }
+func (e *connectError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+// sanitize wraps err for return to callers, removing the backend URL, its
+// query and any userinfo from the message. Callers of Connect may log the
+// returned error.
+func sanitize(name string, r spec.Resolved, err error) error {
+	msg := err.Error()
+	if r.Command == "" {
+		raw := r.URL.Reveal()
+		secretParts := []string{raw}
+		if u, perr := url.Parse(raw); perr == nil {
+			if u.RawQuery != "" {
+				secretParts = append(secretParts, u.RawQuery)
+			}
+			if u.User != nil {
+				secretParts = append(secretParts, u.User.String())
+				if pw, ok := u.User.Password(); ok {
+					secretParts = append(secretParts, pw)
+				}
+			}
+			u.RawQuery, u.User, u.Fragment = "", nil, ""
+			secretParts = append(secretParts, u.String())
+		}
+		// Longest first so the full URL is replaced before its parts.
+		sort.Slice(secretParts, func(i, j int) bool { return len(secretParts[i]) > len(secretParts[j]) })
+		for _, p := range secretParts {
+			if p != "" {
+				msg = strings.ReplaceAll(msg, p, "<server url>")
+			}
+		}
+	}
+	return &connectError{msg: fmt.Sprintf("connect %s: %s", name, msg), cause: err}
+}
+
+func command(r spec.Resolved, exe string) (*exec.Cmd, error) {
 	if exe == "" {
 		p, err := exec.LookPath(r.Command)
 		if err != nil {
@@ -65,33 +129,43 @@ func command(name string, r spec.Resolved, exe string) (*exec.Cmd, error) {
 	cmd := &exec.Cmd{
 		Path: exe,
 		Args: append([]string{r.Command}, r.Args...),
-		Env:  r.Env,
+		Env:  append([]string{}, r.Env...), // never nil: nil would inherit the daemon environment
 		Dir:  r.Cwd,
 	}
-	cmd.Stderr = &lineLogger{log: slog.With("server", name)}
 	return cmd, nil
 }
 
-// lineLogger logs each complete line written to it at debug level. exec
-// serializes writes to Stderr, so no locking is needed.
-type lineLogger struct {
-	log *slog.Logger
-	buf []byte
+// stderrTransport wraps CommandTransport to route the child's stderr to slog
+// line by line. Stderr is an os.Pipe so that the read side sees EOF when the
+// child exits and can flush a trailing unterminated line.
+type stderrTransport struct {
+	inner *mcp.CommandTransport
+	cmd   *exec.Cmd
+	log   *slog.Logger
 }
 
-func (l *lineLogger) Write(p []byte) (int, error) {
-	l.buf = append(l.buf, p...)
-	for {
-		i := bytes.IndexByte(l.buf, '\n')
-		if i < 0 {
-			break
-		}
-		l.log.Debug("stderr", "line", string(bytes.TrimRight(l.buf[:i], "\r")))
-		l.buf = l.buf[i+1:]
+func (t *stderrTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, err
 	}
-	if len(l.buf) > 64<<10 { // unterminated flood: flush
-		l.log.Debug("stderr", "line", string(l.buf))
-		l.buf = nil
+	t.cmd.Stderr = pw
+	conn, err := t.inner.Connect(ctx)
+	_ = pw.Close() // the child holds its own copy
+	if err != nil {
+		_ = pr.Close()
+		return nil, err
 	}
-	return len(p), nil
+	go logLines(pr, t.log)
+	return conn, nil
+}
+
+func logLines(r *os.File, log *slog.Logger) {
+	defer r.Close()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	for sc.Scan() {
+		log.Debug("stderr", "line", sc.Text())
+	}
+	_, _ = io.Copy(io.Discard, r) // keep draining if a line exceeded the limit
 }
