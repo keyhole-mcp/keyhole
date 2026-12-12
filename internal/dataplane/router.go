@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mahe-fi/keyhole/internal/config"
 	"github.com/mahe-fi/keyhole/internal/proxy"
 )
 
@@ -30,7 +32,31 @@ type handlers struct {
 	stateful  http.Handler
 }
 
+// Handler is the data-plane http.Handler.
+type Handler struct {
+	http.Handler
+	r *router
+}
+
+// CacheLen returns the number of cached endpoint handlers.
+func (h *Handler) CacheLen() int {
+	h.r.mu.Lock()
+	defer h.r.mu.Unlock()
+	return len(h.r.cache)
+}
+
+// DefaultSessionTimeout closes stateful sessions idle this long.
+const DefaultSessionTimeout = 10 * time.Minute
+
+// Option configures NewHandler.
+type Option func(*router)
+
+// WithSessionTimeout sets the idle timeout of stateful sessions.
+func WithSessionTimeout(d time.Duration) Option { return func(r *router) { r.sessionTimeout = d } }
+
 type router struct {
+	sessionTimeout time.Duration
+
 	reg        Registry
 	listenAddr string
 
@@ -40,23 +66,27 @@ type router struct {
 
 // NewHandler returns the data-plane handler. Checks run in order: Host and
 // Origin (403), route and lookup (404), bearer token (401).
-func NewHandler(reg Registry, listenAddr string) http.Handler {
-	r := &router{reg: reg, listenAddr: listenAddr, cache: map[[2]string]*handlers{}}
+func NewHandler(reg Registry, listenAddr string, opts ...Option) *Handler {
+	r := &router{reg: reg, listenAddr: listenAddr, cache: map[[2]string]*handlers{}, sessionTimeout: DefaultSessionTimeout}
+	for _, o := range opts {
+		o(r)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/p/{profile}/{server}/mcp", r.serve)
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return &Handler{r: r, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if !hostAllowed(req.Host, listenAddr) || !originAllowed(req.Header.Get("Origin"), listenAddr) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, req)
-	})
+	})}
 }
 
 func (r *router) serve(w http.ResponseWriter, req *http.Request) {
 	profile, server := req.PathValue("profile"), req.PathValue("server")
 	ep, token, ok := r.reg.Lookup(profile, server)
 	if !ok || ep == nil {
+		r.evict(profile, server)
 		http.NotFound(w, req)
 		return
 	}
@@ -74,6 +104,12 @@ func (r *router) serve(w http.ResponseWriter, req *http.Request) {
 	h.stateful.ServeHTTP(w, req)
 }
 
+func (r *router) evict(profile, server string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.cache, [2]string{profile, server})
+}
+
 // handlersFor returns the cached handlers for ep. A different endpoint for
 // the same (profile, server) replaces, and so drops, the old entry.
 func (r *router) handlersFor(profile, server string, ep *proxy.Endpoint) *handlers {
@@ -86,8 +122,8 @@ func (r *router) handlersFor(profile, server string, ep *proxy.Endpoint) *handle
 	get := func(*http.Request) *mcp.Server { return ep.Server() }
 	h := &handlers{
 		ep:        ep,
-		stateless: mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true}),
-		stateful:  mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{}),
+		stateless: mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true}),
+		stateful:  mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{SessionTimeout: r.sessionTimeout}),
 	}
 	r.cache[key] = h
 	return h
@@ -105,6 +141,9 @@ func (inUseError) Unwrap() error { return syscall.EADDRINUSE }
 // Serve listens on addr and serves h until ctx is cancelled, then shuts down
 // gracefully.
 func Serve(ctx context.Context, addr string, h http.Handler) error {
+	if err := config.ValidateListen(addr); err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
@@ -112,7 +151,12 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 		}
 		return err
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+	}
 	done, stop := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)

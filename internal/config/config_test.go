@@ -97,3 +97,17 @@ func TestNonPositiveDurationsRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestListenMustBeLoopback(t *testing.T) {
+	for _, a := range []string{"0.0.0.0:7317", ":7317", "192.168.1.5:7317", "[::]:7317", "example.com:80", "127.0.0.1"} {
+		_, err := Load(write(t, "listen = \""+a+"\"\n"))
+		if err == nil || !strings.Contains(err.Error(), "listen") {
+			t.Errorf("%s: %v", a, err)
+		}
+	}
+	for _, a := range []string{"127.0.0.1:7317", "localhost:7317", "[::1]:7317", "127.0.0.2:1"} {
+		if _, err := Load(write(t, "listen = \""+a+"\"\n")); err != nil {
+			t.Errorf("%s: %v", a, err)
+		}
+	}
+}

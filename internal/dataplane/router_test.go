@@ -59,6 +59,12 @@ func (r *fakeReg) set(profile, server string, ep *proxy.Endpoint) {
 	r.eps[profile+"/"+server] = ep
 }
 
+func (r *fakeReg) remove(profile, server string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.eps, profile+"/"+server)
+}
+
 func (r *fakeReg) touches() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -70,10 +76,11 @@ type env struct {
 	m   *backend.Manager
 	exe string
 	srv *httptest.Server
+	h   *dataplane.Handler
 	url string // endpoint URL for p1/srv
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...dataplane.Option) *env {
 	t.Helper()
 	e := &env{exe: testutil.BuildTestServer(t), reg: &fakeReg{eps: map[string]*proxy.Endpoint{}, token: token}}
 	prov := &secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": "fake-value"}}
@@ -86,7 +93,8 @@ func newEnv(t *testing.T) *env {
 
 	// The handler is built after the listener so that it knows the real addr.
 	e.srv = httptest.NewUnstartedServer(nil)
-	e.srv.Config.Handler = dataplane.NewHandler(e.reg, e.srv.Listener.Addr().String())
+	e.h = dataplane.NewHandler(e.reg, e.srv.Listener.Addr().String(), opts...)
+	e.srv.Config.Handler = e.h
 	e.srv.Start()
 	t.Cleanup(e.srv.Close)
 	e.url = e.srv.URL + "/p/p1/srv/mcp"
@@ -464,5 +472,111 @@ func TestServeShutsDownOnCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return")
+	}
+}
+
+func TestIdleSessionExpires(t *testing.T) {
+	e := newEnv(t, dataplane.WithSessionTimeout(200*time.Millisecond))
+	cs := e.client(t, nil, legacy)
+	id := cs.ID()
+	if id == "" {
+		t.Fatal("no session id")
+	}
+	hdr := authed(map[string]string{"Mcp-Session-Id": id, "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": legacy})
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if do(t, "GET", e.url, hdr, "").StatusCode == 404 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle session never expired")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestStatelessCancellationPropagates(t *testing.T) {
+	e := newEnv(t)
+	cs := e.client(t, nil, v2026)
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "slow", Arguments: map[string]any{"ms": 5000}})
+		errc <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	if err := <-errc; err == nil {
+		t.Fatal("call not cancelled")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "cancelled"})
+		if err == nil && text(res) == "1" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("upstream did not observe cancellation")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestServeRejectsNonLoopback(t *testing.T) {
+	for _, a := range []string{"0.0.0.0:7317", ":7317", "192.168.1.5:7317", "example.com:80", "[::]:7317", "nonsense"} {
+		err := dataplane.Serve(context.Background(), a, http.NotFoundHandler())
+		if err == nil || !strings.Contains(err.Error(), "listen") {
+			t.Errorf("%s: %v", a, err)
+		}
+	}
+}
+
+func TestEvictOnLookupMiss(t *testing.T) {
+	e := newEnv(t)
+	do(t, "POST", e.url, authed(nil), "{}")
+	if n := e.h.CacheLen(); n != 1 {
+		t.Fatalf("cache %d", n)
+	}
+	e.reg.remove("p1", "srv")
+	if got := do(t, "POST", e.url, authed(nil), "{}").StatusCode; got != 404 {
+		t.Fatalf("got %d", got)
+	}
+	if n := e.h.CacheLen(); n != 0 {
+		t.Fatalf("cache %d after removal", n)
+	}
+}
+
+func TestGetDeleteNeedToken(t *testing.T) {
+	e := newEnv(t)
+	for _, m := range []string{"GET", "DELETE"} {
+		if got := do(t, m, e.url, nil, "").StatusCode; got != 401 {
+			t.Errorf("%s: %d", m, got)
+		}
+	}
+}
+
+func sessionHdr(id string) map[string]string {
+	return authed(map[string]string{"Mcp-Session-Id": id, "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": legacy})
+}
+
+func TestOldSessionGoneAfterEndpointReplaced(t *testing.T) {
+	e := newEnv(t)
+	cs := e.client(t, nil, legacy)
+	e.reg.set("p1", "srv", e.endpoint(t))
+	if got := do(t, "GET", e.url, sessionHdr(cs.ID()), "").StatusCode; got != 404 {
+		t.Fatalf("got %d", got)
+	}
+}
+
+// A session minted on one endpoint is not served by another, even with the
+// other endpoint's valid token.
+func TestSessionNotReplayableAcrossEndpoints(t *testing.T) {
+	e := newEnv(t)
+	e.reg.set("p2", "srv", e.endpoint(t))
+	cs := e.client(t, nil, legacy)
+	other := e.srv.URL + "/p/p2/srv/mcp"
+	got := do(t, "GET", other, sessionHdr(cs.ID()), "").StatusCode
+	if got < 400 {
+		t.Fatalf("got %d", got)
 	}
 }

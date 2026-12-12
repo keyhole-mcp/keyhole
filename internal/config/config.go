@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -142,8 +144,27 @@ func (c Config) validate() error {
 	if c.Approval.MaxDenials < 1 {
 		return errors.New("approval.max_denials: must be >= 1")
 	}
-	if c.Listen == "" {
-		return errors.New("listen: must not be empty")
+	if err := ValidateListen(c.Listen); err != nil {
+		return fmt.Errorf("listen: %w", err)
 	}
 	return nil
+}
+
+// ValidateListen requires host:port with host "localhost" or a loopback IP
+// literal; the data plane must never be reachable from the network.
+func ValidateListen(addr string) error {
+	if addr == "" {
+		return errors.New("must not be empty")
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("%q must be host:port: %w", addr, err)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("%q must bind a loopback address (127.0.0.0/8, ::1 or localhost)", addr)
 }
