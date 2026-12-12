@@ -15,11 +15,6 @@ import (
 	"github.com/mahe-fi/keyhole/internal/version"
 )
 
-// upstreamProtocolVersion is the newest protocol version in which servers
-// push elicitation requests; later versions require multi round-trip input
-// requests, which the proxy does not relay.
-const upstreamProtocolVersion = "2025-11-25"
-
 // Handlers receive server-initiated traffic from the backend. Nil fields are
 // ignored.
 type Handlers struct {
@@ -56,7 +51,7 @@ func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Ha
 			HTTPClient: &http.Client{Transport: headerRT{base: http.DefaultTransport, headers: r.Headers}},
 		}
 	}
-	return client.Connect(ctx, t, &mcp.ClientSessionOptions{ProtocolVersion: upstreamProtocolVersion})
+	return client.Connect(ctx, t, nil)
 }
 
 func command(name string, r spec.Resolved, exe string) (*exec.Cmd, error) {

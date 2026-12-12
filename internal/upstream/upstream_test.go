@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -52,18 +53,39 @@ func TestStdioConnectEchoEnv(t *testing.T) {
 }
 
 func TestStdioElicitHandlerCalled(t *testing.T) {
-	var called bool
-	cs := stdio(t, upstream.Handlers{
-		Elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-			called = true
-			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"answer": "yes"}}, nil
-		},
-	})
-	if got := callText(t, cs, "ask_user", map[string]any{"question": "ok?"}); !strings.Contains(got, "yes") {
-		t.Fatalf("got %q", got)
+	for _, tc := range []struct{ name, maxProto, tool string }{
+		{"2026 multi-round-trip", "", "ask_user"},
+		{"2025 push", "2025-11-25", "ask_user_push"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var called bool
+			var env []string
+			if tc.maxProto != "" {
+				env = append(env, "KEYHOLE_TESTSERVER_MAX_PROTOCOL="+tc.maxProto)
+			}
+			cs := stdio(t, upstream.Handlers{
+				Elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+					called = true
+					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"answer": "yes"}}, nil
+				},
+			}, env...)
+			if got := callText(t, cs, tc.tool, map[string]any{"question": "ok?"}); !strings.Contains(got, "yes") {
+				t.Fatalf("got %q", got)
+			}
+			if !called {
+				t.Fatal("Elicit handler not called")
+			}
+		})
 	}
-	if !called {
-		t.Fatal("Elicit handler not called")
+}
+
+func TestConnectDoesNotPinProtocolVersion(t *testing.T) {
+	src, err := os.ReadFile("upstream.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "ProtocolVersion") {
+		t.Fatal("upstream.go must not pin a protocol version")
 	}
 }
 

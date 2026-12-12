@@ -14,8 +14,8 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 - `internal/secrets/keyring`: registers the `keyring` scheme over the OS keyring (service `keyhole`); exports `Set` and `Lookup`.
 - `internal/spec`: `keyhole.json` model (parse, validate, canonical hash of the unresolved spec) and `Resolve`, which expands references and builds the child environment (allowlisted daemon env, then `envFrom`, then `env`). `Resolved` prints only a secret-free summary.
 - `internal/approval`: approval gate keyed by profile, server, spec hash and executable sha256, kept in memory; native GUI dialogs (osascript, zenity, kdialog), headless CLI queue, rate limit after repeated denials.
-- `internal/upstream`: `Connect` starts a stdio backend (approved executable, resolved env, stderr to debug log) or dials a Streamable HTTP backend with injected secret headers, as an MCP client; relays elicitation, progress and list-changed callbacks to `Handlers`. Sessions are pinned to protocol 2025-11-25.
-- `internal/testserver`, `internal/testutil`: MCP test backend (tools echo_env, ask_user, slow, crash, add_tool; prompt greet; resource test://hello) and a helper that builds it for tests.
+- `internal/upstream`: `Connect` starts a stdio backend (approved executable, resolved env, stderr to debug log) or dials a Streamable HTTP backend with injected secret headers, as an MCP client; relays elicitation, progress and list-changed callbacks to `Handlers`. Protocol version is negotiated; elicitation works on both pushed and multi-round-trip generations.
+- `internal/testserver`, `internal/testutil`: MCP test backend (tools echo_env, ask_user, ask_user_push, slow, crash, add_tool; prompt greet; resource test://hello) and a helper that builds it for tests.
 
 ## Threat model
 

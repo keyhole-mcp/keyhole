@@ -27,37 +27,75 @@ func text(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
 }
 
-// New returns a server with tools echo_env, ask_user, slow, crash and
+func elicitParams(question string) *mcp.ElicitParams {
+	return &mcp.ElicitParams{
+		Message: question,
+		RequestedSchema: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"answer": map[string]any{"type": "string"}},
+		},
+	}
+}
+
+func answerText(res *mcp.ElicitResult) string {
+	switch res.Action {
+	case "accept":
+		a, _ := res.Content["answer"].(string)
+		return a
+	case "decline":
+		return "declined"
+	default:
+		return "cancelled"
+	}
+}
+
+// serverOptions honors KEYHOLE_TESTSERVER_MAX_PROTOCOL, which restricts the
+// protocol versions the server offers to those at or below the given one.
+func serverOptions() *mcp.ServerOptions {
+	max := os.Getenv("KEYHOLE_TESTSERVER_MAX_PROTOCOL")
+	if max == "" {
+		return nil
+	}
+	var vs []string
+	for _, v := range mcp.SupportedProtocolVersions() {
+		if v <= max {
+			vs = append(vs, v)
+		}
+	}
+	return &mcp.ServerOptions{SupportedProtocolVersions: vs}
+}
+
+// New returns a server with tools echo_env, ask_user, ask_user_push, slow, crash and
 // add_tool, prompt greet and resource test://hello.
 func New() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "keyhole-testserver", Version: "0"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "keyhole-testserver", Version: "0"}, serverOptions())
 
 	mcp.AddTool(s, &mcp.Tool{Name: "echo_env", Description: "return an environment variable"},
 		func(_ context.Context, _ *mcp.CallToolRequest, in echoEnvIn) (*mcp.CallToolResult, any, error) {
 			return text(os.Getenv(in.Name)), nil, nil
 		})
 
+	// ask_user: protocol 2026-07-28 style. The SDK fulfils the input request
+	// on the server side for older clients.
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_user", Description: "elicit an answer from the user"},
+		func(_ context.Context, req *mcp.CallToolRequest, in askUserIn) (*mcp.CallToolResult, any, error) {
+			if r, ok := req.Params.InputResponses["q"].(*mcp.ElicitResult); ok {
+				return text(answerText(r)), nil, nil
+			}
+			return &mcp.CallToolResult{
+				InputRequests: mcp.InputRequestMap{"q": elicitParams(in.Question)},
+				RequestState:  "ask_user",
+			}, nil, nil
+		})
+
+	// ask_user_push: legacy style; valid only on sessions at or below 2025-11-25.
+	mcp.AddTool(s, &mcp.Tool{Name: "ask_user_push", Description: "elicit an answer via a pushed request"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in askUserIn) (*mcp.CallToolResult, any, error) {
-			res, err := req.Session.Elicit(ctx, &mcp.ElicitParams{
-				Message: in.Question,
-				RequestedSchema: map[string]any{
-					"type":       "object",
-					"properties": map[string]any{"answer": map[string]any{"type": "string"}},
-				},
-			})
+			res, err := req.Session.Elicit(ctx, elicitParams(in.Question))
 			if err != nil {
 				return nil, nil, err
 			}
-			switch res.Action {
-			case "accept":
-				a, _ := res.Content["answer"].(string)
-				return text(a), nil, nil
-			case "decline":
-				return text("declined"), nil, nil
-			default:
-				return text("cancelled"), nil, nil
-			}
+			return text(answerText(res)), nil, nil
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "slow", Description: "sleep in steps, reporting progress"},
