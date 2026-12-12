@@ -22,6 +22,7 @@ internal/secrets/   secret Value (redacted), provider registry, TTL-cached Resol
 internal/secrets/onepassword/  1Password provider (op, op-env) over the official SDK
 internal/secrets/keyring/  OS keyring provider (keyring scheme, service "keyhole")
 internal/spec/      keyhole.json model, validation, hashing, env assembly (Resolve)
+internal/approval/  in-memory GUI approval gate, executable pinning, CLI queue
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)

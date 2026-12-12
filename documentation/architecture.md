@@ -13,6 +13,7 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 - `internal/secrets/onepassword`: registers the `op` (vault items) and `op-env` (Environment variables, whole Environments) schemes over the 1Password SDK; client is created lazily; desktop-app auth needs a CGO build.
 - `internal/secrets/keyring`: registers the `keyring` scheme over the OS keyring (service `keyhole`); exports `Set` and `Lookup`.
 - `internal/spec`: `keyhole.json` model (parse, validate, canonical hash of the unresolved spec) and `Resolve`, which expands references and builds the child environment (allowlisted daemon env, then `envFrom`, then `env`). `Resolved` prints only a secret-free summary.
+- `internal/approval`: approval gate keyed by profile, server, spec hash and executable sha256, kept in memory; native GUI dialogs (osascript, zenity, kdialog), headless CLI queue, rate limit after repeated denials.
 
 ## Threat model
 

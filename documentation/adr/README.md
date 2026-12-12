@@ -8,3 +8,5 @@ ADRs use the format in [0000-template.md](0000-template.md). They are never rewr
 | [0002](0002-explicit-scheme-references.md) | Explicit scheme references, no bare variables | Accepted |
 | [0003](0003-pluggable-providers-native-1password.md) | Pluggable providers; native 1Password integration | Accepted |
 | [0004](0004-release-builds-native-cgo.md) | Release builds on native runners with CGO | Accepted |
+| [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted |
+| [0006](0006-approvals-in-memory-only.md) | Approvals held in memory only | Accepted |
