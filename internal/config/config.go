@@ -40,6 +40,8 @@ type Config struct {
 	Timeouts   TimeoutsConfig  `toml:"timeouts"`
 	Approval   ApprovalConfig  `toml:"approval"`
 	PruneAfter Duration        `toml:"prune_after"`
+	// Testing is accepted only by integration builds; see testing_*.go.
+	Testing *TestingConfig `toml:"testing"`
 }
 
 type ProvidersConfig struct {
@@ -143,6 +145,9 @@ func (c Config) validate() error {
 	}
 	if c.Approval.MaxDenials < 1 {
 		return errors.New("approval.max_denials: must be >= 1")
+	}
+	if err := c.validateTesting(); err != nil {
+		return err
 	}
 	if err := ValidateListen(c.Listen); err != nil {
 		return fmt.Errorf("listen: %w", err)

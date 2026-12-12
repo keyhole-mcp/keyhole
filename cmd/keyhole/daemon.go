@@ -12,6 +12,10 @@ import (
 	"github.com/mahe-fi/keyhole/internal/daemon"
 )
 
+// applyTesting is set only by integration builds (testing_integration.go); it
+// replaces the approver and providers according to the [testing] config.
+var applyTesting func(cfg config.Config, o *daemon.Overrides, log *slog.Logger)
+
 func newDaemonCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "daemon",
@@ -33,7 +37,11 @@ func newDaemonCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewJSONHandler(cmd.ErrOrStderr(), nil))
-			return daemon.Run(ctx, cfg, dirs, daemon.Overrides{Logger: log})
+			o := daemon.Overrides{Logger: log}
+			if applyTesting != nil && cfg.Testing != nil {
+				applyTesting(cfg, &o, log)
+			}
+			return daemon.Run(ctx, cfg, dirs, o)
 		},
 	}
 }
