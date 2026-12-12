@@ -126,7 +126,7 @@ func TestTrackedWarning(t *testing.T) {
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		cmd.Env = testGitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -154,7 +154,7 @@ func TestNotARepoSkipsTrackedCheck(t *testing.T) {
 func initRepo(t *testing.T, dir string) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "init", "-q")
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	cmd.Env = testGitEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
@@ -236,7 +236,7 @@ func TestTrackedAndIgnoredDoesNotAppend(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "add", "-f", ".mcp.json")
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	cmd.Env = testGitEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -249,4 +249,17 @@ func TestTrackedAndIgnoredDoesNotAppend(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != "/.mcp.json\n" {
 		t.Fatalf("got %q", b)
 	}
+}
+
+// testGitEnv is the environment for git calls in tests: no user or system
+// config, and none of the GIT_* variables (GIT_DIR, GIT_INDEX_FILE, ...)
+// that a git hook running these tests exports for its own repository.
+func testGitEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 }
