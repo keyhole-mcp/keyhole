@@ -6,17 +6,14 @@ A project commits a `keyhole.json` that holds only references such as `${op://va
 
 Supported platforms: Linux and macOS (amd64, arm64).
 
-## Install
+## Build
 
-_Filled in by later tasks._
-
-## Usage
+Requires Go (see `go.mod`).
 
 ```
-keyhole --version
+make build
+./bin/keyhole --version
 ```
-
-_Command documentation is filled in as commands are added._
 
 ## Development
 

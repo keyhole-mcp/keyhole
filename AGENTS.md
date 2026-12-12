@@ -14,12 +14,14 @@ Run `make setup` first. It enables the git hooks in `.githooks/`. Requires Go (s
 
 ```
 cmd/keyhole/        cobra root command; one file per subcommand
-internal/           paths config control profile subst approval secrets backend proxy harness service version
+internal/version/   build version (ldflags)
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
 ```
+
+Update this section whenever a package or directory is added or removed.
 
 ## Make targets
 

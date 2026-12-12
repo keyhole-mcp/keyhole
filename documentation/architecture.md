@@ -4,21 +4,8 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 
 ## Components
 
-- `cmd/keyhole`: single binary; cobra root command with client and daemon subcommands.
+- `cmd/keyhole`: single binary with a cobra root command (`--version`); subcommands are added as one file each.
 - `internal/version`: build version injected with ldflags.
-
-Planned components (each is documented here when it lands):
-
-- `internal/paths`, `internal/config`: platform paths and configuration.
-- `internal/control`: control API over a Unix domain socket (HTTP/JSON).
-- `internal/profile`: per-project profiles and apply lifecycle.
-- `internal/subst`: `${scheme:ref}` reference parsing and substitution.
-- `internal/approval`: native GUI approval gate.
-- `internal/secrets` (+ `keyring`, `onepassword`): secret providers; values are `secrets.Value`.
-- `internal/backend`: stdio/HTTP bridges, shared mux, lifecycle, idle stop.
-- `internal/proxy`: router, bearer auth, Origin/Host checks.
-- `internal/harness` (+ `claudecode`, `codex`): harness config emitters.
-- `internal/service`: systemd user service and launchd LaunchAgent.
 
 ## Threat model
 
