@@ -675,3 +675,31 @@ func TestBackendStartFailureIsLogged(t *testing.T) {
 		t.Fatal("log leaks a secret value")
 	}
 }
+
+func TestApplyFailsServerWithoutProvider(t *testing.T) {
+	e := newEnv(t)
+	e.start() // only the keyring provider is enabled
+	f := spec.File{MCPServers: map[string]spec.Server{
+		"probe": {Command: e.exe, Env: map[string]string{"K": "${keyring:tok}", "API_TOKEN": "${op://Private/keyhole-test/password}"}},
+		"envs":  {Command: e.exe, EnvFrom: []string{"op-env:team"}},
+		"ok":    {Command: e.exe, Env: map[string]string{"K": "${keyring:tok}"}},
+	}}
+	r := e.apply(f)
+	for name, want := range map[string]string{
+		"probe": `server probe uses ${op://Private/keyhole-test/password} but no provider for scheme "op" is enabled; enable [providers.onepassword] in the daemon config`,
+		"envs":  `server envs uses ${op-env:team} but no provider for scheme "op-env" is enabled; enable [providers.onepassword] in the daemon config`,
+	} {
+		st := r.Servers[name]
+		if st.Status != control.StatusError || st.Error != want || st.URL == "" {
+			t.Errorf("%s: got %+v\nwant error %s", name, st, want)
+		}
+	}
+	if st := r.Servers["ok"]; st.Status != control.StatusReady {
+		t.Errorf("ok: %+v", st)
+	}
+	for _, req := range e.appr.AskedList() {
+		if req.Server != "ok" {
+			t.Errorf("asked approval for %s, which cannot start", req.Server)
+		}
+	}
+}

@@ -64,6 +64,18 @@ type KeyringConfig struct {
 	Enabled bool `toml:"enabled"`
 }
 
+// ProviderTable names the [providers.<name>] table that enables the provider
+// of a reference scheme, or "" for an unknown scheme.
+func ProviderTable(scheme string) string {
+	switch scheme {
+	case "op", "op-env":
+		return "onepassword"
+	case "keyring":
+		return "keyring"
+	}
+	return ""
+}
+
 type EnvConfig struct {
 	Inherit []string `toml:"inherit"`
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mahe-fi/keyhole/internal/subst"
 )
 
 func write(t *testing.T, s string) string {
@@ -132,5 +134,18 @@ func TestLogLevel(t *testing.T) {
 	}
 	if _, err := Load(write(t, `log_level = "verbose"`)); err == nil || !strings.Contains(err.Error(), "log_level") {
 		t.Fatalf("want log_level error, got %v", err)
+	}
+}
+
+func TestProviderTable(t *testing.T) {
+	for scheme, want := range map[string]string{"op": "onepassword", "op-env": "onepassword", "keyring": "keyring", "nope": ""} {
+		if got := ProviderTable(scheme); got != want {
+			t.Errorf("ProviderTable(%q) = %q, want %q", scheme, got, want)
+		}
+	}
+	for _, scheme := range subst.KnownSchemes {
+		if ProviderTable(scheme) == "" {
+			t.Errorf("scheme %q has no provider table", scheme)
+		}
 	}
 }
