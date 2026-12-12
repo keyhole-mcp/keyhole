@@ -133,6 +133,11 @@ func permanentError(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+	// A socket or file permission error contains "denied" but is not the
+	// user's answer; treat it as transient.
+	if strings.Contains(msg, "permission denied") {
+		return false
+	}
 	// The user answered 1Password's own authorization prompt: retrying would
 	// prompt again at once.
 	for _, m := range userDenialMarkers {
@@ -154,7 +159,7 @@ func permanentError(err error) bool {
 }
 
 var (
-	// userDenialMarkers win over everything else.
+	// userDenialMarkers win over everything but "permission denied".
 	userDenialMarkers = []string{"denied", "declined", "rejected", "dismissed", "cancelled", "canceled"}
 	// transientMarkers win over permanentMarkers ("desktop application not
 	// found", "invalid session").

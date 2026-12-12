@@ -445,6 +445,9 @@ func TestPermanentError(t *testing.T) {
 		{errors.New("the user rejected the access request"), true},
 		{errors.New("authorization prompt dismissed"), true},
 		{errors.New("user cancelled the authorization"), true},
+		// a socket or file permission error is not the user's answer
+		{errors.New("dial unix /run/user/1000/1Password-BrowserSupport.sock: connect: permission denied"), false},
+		{errors.New("open /home/u/.config/1Password/settings.json: permission denied"), false},
 	} {
 		if got := permanentError(tc.err); got != tc.want {
 			t.Errorf("permanentError(%q) = %v, want %v", tc.err, got, tc.want)
