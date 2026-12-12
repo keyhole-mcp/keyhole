@@ -58,8 +58,9 @@ func TestExpand(t *testing.T) {
 			t.Errorf("Expand(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	if _, err := Expand("${keyring:zz}", lookup); err == nil || !strings.Contains(err.Error(), "keyring:zz") {
-		t.Errorf("lookup error should name the reference, got %v", err)
+	// The lookup error is returned as is: the lookup names the reference.
+	if _, err := Expand("${keyring:zz}", lookup); err == nil || err.Error() != "missing" {
+		t.Errorf("lookup error should be returned unchanged, got %v", err)
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 	sdk "github.com/1password/onepassword-sdk-go"
 
 	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/mahe-fi/keyhole/internal/subst"
 )
 
 type fakeAPI struct {
@@ -452,5 +454,18 @@ func TestPermanentError(t *testing.T) {
 		if got := permanentError(tc.err); got != tc.want {
 			t.Errorf("permanentError(%q) = %v, want %v", tc.err, got, tc.want)
 		}
+	}
+}
+
+func TestOpResolveErrorNamesRefOnce(t *testing.T) {
+	p := &opProvider{do: staticDo(&fakeAPI{})}
+	r := secrets.NewResolver([]secrets.Provider{p}, time.Minute, nil)
+	ref, err := subst.Parse("${op://V/I/f}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Resolve(context.Background(), ref[0])
+	if want := "resolve ${op://V/I/f}: 1password: no such ref"; err == nil || err.Error() != want {
+		t.Fatalf("error\n got %v\nwant %s", err, want)
 	}
 }

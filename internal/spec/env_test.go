@@ -210,3 +210,13 @@ func TestSharedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResolveErrorShape(t *testing.T) {
+	r := newResolver(&secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": "KNOWNSECRET"}})
+	_, err := Resolve(context.Background(), Server{Command: "c", Env: map[string]string{
+		"API_TOKEN": "${op://Private/keyhole-test/password}"}}, "/p", r, config.EnvConfig{})
+	want := `env API_TOKEN: resolve ${op://Private/keyhole-test/password}: no provider for scheme "op"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("error\n got %v\nwant %s", err, want)
+	}
+}

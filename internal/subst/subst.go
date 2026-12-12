@@ -107,7 +107,8 @@ func Parse(s string) ([]Ref, error) {
 
 // Expand replaces every reference in s with the value returned by lookup.
 // Repeated identical references are looked up once. A lookup error aborts
-// expansion and is wrapped with the reference (never the value).
+// expansion and is returned unchanged, so lookup must name the reference
+// (never the value) itself.
 func Expand(s string, lookup func(Ref) (string, error)) (string, error) {
 	var b strings.Builder
 	cache := map[Ref]string{}
@@ -116,7 +117,7 @@ func Expand(s string, lookup func(Ref) (string, error)) (string, error) {
 		if !ok {
 			var err error
 			if v, err = lookup(r); err != nil {
-				return fmt.Errorf("resolve %s: %w", r, err)
+				return err
 			}
 			cache[r] = v
 		}

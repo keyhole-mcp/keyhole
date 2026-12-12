@@ -232,7 +232,7 @@ func (p *opProvider) Resolve(ctx context.Context, ref string) (secrets.Value, er
 		return err
 	})
 	if err != nil {
-		return secrets.Value{}, fmt.Errorf("1password: resolve %q: %w", ref, err)
+		return secrets.Value{}, fmt.Errorf("1password: %w", err) // the Resolver names ref
 	}
 	return secrets.NewValue(s), nil
 }

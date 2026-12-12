@@ -809,3 +809,14 @@ func TestRevokeDuringConnectAsksAgain(t *testing.T) {
 		t.Fatalf("asked %d times, want 2", n)
 	}
 }
+
+func TestResolveErrorShowsNamesNotValues(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d := e.def("p1", "probe", false)
+	d.Spec.Env = map[string]string{"API_TOKEN": "${op://Private/keyhole-test/password}", "K": "${keyring:tok}"}
+	_, err := e.m.Acquire(context.Background(), d, backend.Listener{})
+	want := `server probe: resolve: env API_TOKEN: resolve ${op://Private/keyhole-test/password}: no provider for scheme "op"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("error\n got %v\nwant %s", err, want)
+	}
+}
