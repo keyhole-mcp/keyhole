@@ -1,0 +1,108 @@
+package spec
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseRejectsUnknownField(t *testing.T) {
+	_, err := Parse([]byte(`{"mcpServers":{"a":{"command":"x","bogus":1}}}`))
+	if err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func mustParse(t *testing.T, s string) File {
+	t.Helper()
+	f, err := Parse([]byte(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestValidateServerName(t *testing.T) {
+	for _, n := range []string{"my server", "a.b", ""} {
+		f := File{MCPServers: map[string]Server{n: {Command: "x"}}}
+		if err := f.Validate(); err == nil {
+			t.Errorf("%q: want error", n)
+		}
+	}
+	f := File{MCPServers: map[string]Server{"git-hub_2": {Command: "x"}}}
+	if err := f.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateBareVarRejected(t *testing.T) {
+	f := mustParse(t, `{"mcpServers":{"a":{"command":"x","env":{"K":"${TOKEN}"}}}}`)
+	err := f.Validate()
+	if err == nil || !strings.Contains(err.Error(), "a") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestValidateTypeInference(t *testing.T) {
+	bad := map[string]Server{
+		"both":     {Command: "x", URL: "http://h"},
+		"neither":  {},
+		"stdiourl": {Type: "stdio", URL: "http://h"},
+		"httpcmd":  {Type: "http", Command: "x"},
+		"weird":    {Type: "sse", Command: "x"},
+		"badenv":   {Command: "x", EnvFrom: []string{"nocolon"}},
+		"badsch":   {Command: "x", EnvFrom: []string{"zzz:ref"}},
+		"emptyref": {Command: "x", EnvFrom: []string{"op-env:"}},
+		"badurl":   {URL: "http://h/${X}"},
+		"badhdr":   {URL: "http://h", Headers: map[string]string{"A": "${X}"}},
+	}
+	for n, s := range bad {
+		f := File{MCPServers: map[string]Server{n: s}}
+		err := f.Validate()
+		if err == nil || !strings.Contains(err.Error(), n) {
+			t.Errorf("%s: err = %v", n, err)
+		}
+	}
+	good := File{MCPServers: map[string]Server{
+		"s": {Command: "x", EnvFrom: []string{"op-env:abc"}},
+		"h": {URL: "http://h", Type: "http", Headers: map[string]string{"A": "${keyring:t}"}},
+	}}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefs(t *testing.T) {
+	s := Server{Command: "c", Args: []string{"${keyring:a}"}, Env: map[string]string{"K": "${op://V/I/f}"},
+		EnvFrom: []string{"op-env:E"}, Cwd: "${keyring:a}"}
+	refs := s.Refs()
+	if len(refs) != 3 {
+		t.Fatalf("refs = %v", refs)
+	}
+	found := false
+	for _, r := range refs {
+		if r.Scheme == "op-env" && r.Path == "E" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("envFrom ref missing: %v", refs)
+	}
+}
+
+func TestHashIgnoresMapOrder(t *testing.T) {
+	a := mustParse(t, `{"mcpServers":{"a":{"command":"x","env":{"A":"1","B":"2"}}}}`).MCPServers["a"]
+	b := mustParse(t, `{"mcpServers":{"a":{"env":{"B":"2","A":"1"},"command":"x"}}}`).MCPServers["a"]
+	if a.Hash() != b.Hash() {
+		t.Fatal("hash differs")
+	}
+	c := a
+	c.Shared = true
+	if c.Hash() == a.Hash() {
+		t.Fatal("shared must change hash")
+	}
+	d := a
+	d.Type = "stdio"
+	if d.Hash() != a.Hash() {
+		t.Fatal("inferred type must normalize")
+	}
+}

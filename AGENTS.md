@@ -20,6 +20,8 @@ internal/config/    daemon TOML config (defaults, validation)
 internal/subst/     ${scheme:ref} secret reference parsing and expansion
 internal/secrets/   secret Value (redacted), provider registry, TTL-cached Resolver, test Fake
 internal/secrets/onepassword/  1Password provider (op, op-env) over the official SDK
+internal/secrets/keyring/  OS keyring provider (keyring scheme, service "keyhole")
+internal/spec/      keyhole.json model, validation, hashing, env assembly (Resolve)
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
