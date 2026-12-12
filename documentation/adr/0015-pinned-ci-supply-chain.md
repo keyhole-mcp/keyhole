@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-The release workflow holds a token that can push tags and publish releases, so every action and package it runs is part of keyhole's trust boundary. Tags of third-party actions can be moved. The semantic-release wrapper action used until now was maintained by a single individual and installed semantic-release and its plugins from npm at run time at their latest versions, so pinning the action did not pin what it executed. Go's `go` directive also carried a patch version, mixing the language version with the toolchain choice.
+The release workflow holds a token that can push tags and publish releases, so every action and package it runs is part of keyhole's trust boundary. Tags of third-party actions can be moved. Wrapper actions for semantic-release, such as `cycjimmy/semantic-release-action` (maintained by a single individual), install semantic-release and its plugins from npm at run time at their latest versions, so pinning the action does not pin what it executes. Go's `go` directive also carried a patch version, mixing the language version with the toolchain choice.
 
 ## Decision
 
@@ -17,4 +17,3 @@ The release workflow holds a token that can push tags and publish releases, so e
 
 - Action and tool updates are explicit commits that show the new SHA or lockfile diff; nothing changes silently between runs.
 - Updates are manual: each bump needs the SHA resolved and, across major versions, the release notes read (AGENTS.md describes how).
-- Supersedes the `cycjimmy/semantic-release-action` choice in 0001; the rest of 0001 stands.

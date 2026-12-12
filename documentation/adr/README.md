@@ -4,7 +4,7 @@ ADRs use the format in [0000-template.md](0000-template.md). They are never rewr
 
 | ADR | Title | Status |
 | --- | --- | --- |
-| [0001](0001-semver-via-semantic-release.md) | SemVer via semantic-release, Conventional Commits and git hooks | Accepted; release-build mechanism superseded by 0004, release action by 0015 |
+| [0001](0001-semver-via-semantic-release.md) | SemVer via semantic-release, Conventional Commits and git hooks | Accepted |
 | [0002](0002-explicit-scheme-references.md) | Explicit scheme references, no bare variables | Accepted |
 | [0003](0003-pluggable-providers-native-1password.md) | Pluggable providers; native 1Password integration | Accepted |
 | [0004](0004-release-builds-native-cgo.md) | Release builds on native runners with CGO | Accepted |

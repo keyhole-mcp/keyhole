@@ -1,6 +1,6 @@
 # 0004. Release builds on native runners with CGO
 
-Status: Accepted (supersedes the GoReleaser part of ADR 0001)
+Status: Accepted
 
 ## Context
 
@@ -8,10 +8,10 @@ The 1Password SDK's desktop-app auth needs CGO (see ADR 0003); a `CGO_ENABLED=0`
 
 ## Decision
 
-- semantic-release still creates the tag and GitHub Release. A `build` job then runs on a native runner per target (linux/amd64, linux/arm64, darwin/arm64, darwin/amd64 via clang `-arch x86_64`), checks out the release tag and calls `scripts/build-release.sh <version> <os> <arch>`.
+- semantic-release creates the tag and GitHub Release. A `build` job then runs on a native runner per target (linux/amd64, linux/arm64, darwin/arm64, darwin/amd64 via clang `-arch x86_64`), checks out the release tag and calls `scripts/build-release.sh <version> <os> <arch>`.
 - The script builds with `CGO_ENABLED=1`, packages `keyhole_<version>_<os>_<arch>.tar.gz` with a `.sha256` file, and the job uploads both with `gh release upload --clobber`.
 - `make release-snapshot` runs the same script for the host platform. Without a C compiler the script warns and builds with CGO off.
-- GoReleaser and `.goreleaser.yaml` are removed.
+- GoReleaser is not used.
 
 ## Consequences
 
