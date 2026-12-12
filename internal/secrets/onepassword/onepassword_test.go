@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mahe-fi/keyhole/internal/config"
 )
@@ -218,5 +220,40 @@ func TestFactoriesEnabled(t *testing.T) {
 	e, err := envFactory(cfg)
 	if err != nil || e == nil || e.Scheme() != "op-env" {
 		t.Fatalf("op-env factory: %v %v", e, err)
+	}
+}
+
+func TestSharedLazyPerConfig(t *testing.T) {
+	a := config.OnePasswordConfig{Enabled: true, Auth: "desktop", Account: "one"}
+	b := config.OnePasswordConfig{Enabled: true, Auth: "desktop", Account: "two"}
+	l1 := sharedLazy(a)
+	if l2 := sharedLazy(a); l2 != l1 {
+		t.Fatal("equal config must share the same lazy client")
+	}
+	if l3 := sharedLazy(b); l3 == l1 {
+		t.Fatal("changed config must create a new lazy client")
+	}
+}
+
+func TestLazyConcurrentFirstGet(t *testing.T) {
+	var n atomic.Int32
+	l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, func(context.Context, config.OnePasswordConfig, string) (opAPI, error) {
+		n.Add(1)
+		time.Sleep(10 * time.Millisecond)
+		return &fakeAPI{}, nil
+	})
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := l.get(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n.Load() != 1 {
+		t.Fatalf("constructor ran %d times, want 1", n.Load())
 	}
 }
