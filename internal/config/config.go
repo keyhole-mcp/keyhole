@@ -125,6 +125,20 @@ func (c Config) validate() error {
 	default:
 		return fmt.Errorf("providers.onepassword.auth: must be \"desktop\" or \"service-account\", got %q", c.Providers.OnePassword.Auth)
 	}
+	for _, d := range []struct {
+		key string
+		v   Duration
+	}{
+		{"timeouts.approval", c.Timeouts.Approval},
+		{"timeouts.secret_cache", c.Timeouts.SecretCache},
+		{"timeouts.backend_idle", c.Timeouts.BackendIdle},
+		{"timeouts.elicitation", c.Timeouts.Elicitation},
+		{"prune_after", c.PruneAfter},
+	} {
+		if d.v <= 0 {
+			return fmt.Errorf("%s must be > 0", d.key)
+		}
+	}
 	if c.Approval.MaxDenials < 1 {
 		return errors.New("approval.max_denials: must be >= 1")
 	}

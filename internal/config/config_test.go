@@ -81,3 +81,19 @@ func TestBadDuration(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestNonPositiveDurationsRejected(t *testing.T) {
+	cases := map[string]string{
+		"timeouts.approval":     "[timeouts]\napproval = \"0s\"\n",
+		"timeouts.secret_cache": "[timeouts]\nsecret_cache = \"-1s\"\n",
+		"timeouts.backend_idle": "[timeouts]\nbackend_idle = \"0s\"\n",
+		"timeouts.elicitation":  "[timeouts]\nelicitation = \"-5m\"\n",
+		"prune_after":           "prune_after = \"0s\"\n",
+	}
+	for key, body := range cases {
+		_, err := Load(write(t, body))
+		if err == nil || !strings.Contains(err.Error(), key+" must be > 0") {
+			t.Errorf("%s: got %v", key, err)
+		}
+	}
+}
