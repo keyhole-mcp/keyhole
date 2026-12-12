@@ -172,7 +172,7 @@ References:
 - `${keyring:<account>}`: an OS keyring item of service `keyhole`.
 - `$${` writes a literal `${`. A bare `${VAR}` is an error: the scheme must say which manager supplies the value.
 
-References are allowed in `env`, `args`, `url` and `headers`. A reference that cannot be resolved marks that server failed with an error naming the reference. Resolved values are never scanned for further references.
+References are allowed in `env`, `args`, `url` and `headers`. A reference that cannot be resolved marks that server failed with an error naming the reference. Resolved values are never scanned for further references. Put secrets in `env`, not `args`: resolved arguments are part of the process command line, which every local user can read through `/proc/<pid>/cmdline` and `ps` (on Linux unless `/proc` is mounted with `hidepid`), sandbox or not.
 
 Server names match `^[A-Za-z0-9_-]{1,64}$`. Children get a minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and the names in `env.inherit`), then `envFrom`, then `env`; the daemon's environment is never passed wholesale.
 

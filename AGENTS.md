@@ -75,7 +75,15 @@ Update this section whenever a package or directory is added or removed.
 
 - Secrets are never written to disk and never logged.
 - Every value leaving a provider is a `secrets.Value`; its `String()`, `GoString()`, `Format` and `LogValue()` print `[REDACTED]`. Only `Value.Reveal()` returns plaintext.
-- Plaintext appears only in child env assembly, the HTTP header injection RoundTripper, and the provider's own code.
+- Plaintext appears only in:
+  - child env assembly (`spec.Resolve`: command, args, env, cwd) and the backend process it starts;
+  - the HTTP header injection RoundTripper (`upstream/headers.go`);
+  - the provider's own code;
+  - `upstream.Connect`, which reveals the URL for the transport, and `sanitize`/`urlSecretForms`, which reveal it to redact it from errors;
+  - `Resolved.SharedKey`, which hashes revealed values;
+  - the 1Password service-account token, which `keyring.Lookup` returns to `onepassword.TokenLookup` as a `string` (the one exception to "return `secrets.Value`");
+  - `keyhole secret test`, which reveals a value only to print its length.
+  Any new place is a design change: add it here and to `documentation/architecture.md`.
 - Never put secret values in errors, test output or fixtures.
 
 ## How to add a secret provider
