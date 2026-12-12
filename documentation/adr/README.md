@@ -16,3 +16,4 @@ ADRs use the format in [0000-template.md](0000-template.md). They are never rewr
 | [0010](0010-lazy-start-and-prune.md) | Lazy backend start and profile pruning | Accepted |
 | [0011](0011-harness-emitters.md) | Harness emitters: merge, gitignore, foreign-entry protection | Accepted |
 | [0012](0012-approve-every-local-server.md) | Approve every local server, with or without secret references | Accepted |
+| [0013](0013-harden-daemon-memory.md) | Harden daemon memory: non-dumpable, deny attach, no core dumps | Accepted |

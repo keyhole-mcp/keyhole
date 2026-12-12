@@ -23,6 +23,7 @@ internal/secrets/onepassword/  1Password provider (op, op-env) over the official
 internal/secrets/keyring/  OS keyring provider (keyring scheme, service "keyhole")
 internal/spec/      keyhole.json model, validation, hashing, env assembly (Resolve)
 internal/approval/  in-memory GUI approval gate, executable pinning, CLI queue
+internal/harden/    daemon self-hardening: non-dumpable/deny attach, no core dumps
 internal/service/   systemd user unit and launchd agent install/uninstall/status
 internal/upstream/  MCP client connections to backends (stdio process, Streamable HTTP with injected headers)
 internal/backend/   backend manager: lazy start, per-profile isolation, sharing, idle stop, crash restart

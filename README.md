@@ -19,7 +19,7 @@ The sandbox tier holds only if the sandbox also denies the agent the control soc
 
 **Backend stderr is logged.** keyhole logs each line a backend writes to stderr at info level to the daemon log (journald on Linux, `~/Library/Logs/keyhole.log` on macOS). If a backend prints a secret to stderr, that secret ends up in the log on disk, so the "never writes secrets to disk" guarantee does not cover what a backend itself prints. Set `log_level = "warn"` to drop backend stderr.
 
-The OS may still page process memory to swap or write core dumps; disable core dumps or use encrypted swap if that matters. A determined, unsandboxed process running as your user can defeat any user-space daemon; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
+The daemon marks itself non-dumpable on Linux (`PR_SET_DUMPABLE=0`) or denies debugger attach on macOS (`PT_DENY_ATTACH`), and disables core dumps (`RLIMIT_CORE=0`, also set in the service unit), so other processes of your user cannot read its memory or cached secrets through ptrace, `/proc/<pid>/mem` or a core file. Not covered: root, backend process environments (sandbox tier above), and swap, so use encrypted swap or zram. The daemon does not zero expired cached values. On Linux, `kernel.yama.ptrace_scope=1` is optional system hardening. A determined, unsandboxed process running as your user can still defeat any user-space daemon by other means; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
 
 ## Install
 
