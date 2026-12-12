@@ -247,7 +247,7 @@ func TestRevoke(t *testing.T) {
 }
 
 func TestUnpinnableFlag(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	npx := filepath.Join(dir, "npx")
 	if err := os.WriteFile(npx, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestUnpinnableFlag(t *testing.T) {
 }
 
 func TestNewRequestResolution(t *testing.T) {
-	proj := t.TempDir()
+	proj := realTempDir(t)
 	sub := filepath.Join(proj, "bin")
 	_ = os.MkdirAll(sub, 0o755)
 	if err := os.WriteFile(filepath.Join(sub, "tool"), []byte("x"), 0o755); err != nil {
@@ -531,7 +531,7 @@ func TestPanickingApproverDoesNotWedge(t *testing.T) {
 }
 
 func TestSymlinkResolvedAndFIFORejected(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	target := filepath.Join(dir, "real")
 	_ = os.WriteFile(target, []byte("x"), 0o755)
 	link := filepath.Join(dir, "link")
@@ -676,4 +676,16 @@ func TestDenialRecordedBeforeSlotReleased(t *testing.T) {
 	if n := len(f.AskedList()); n != 1 {
 		t.Fatalf("asked %d (errs %v, %v)", n, e1, e2)
 	}
+}
+
+// realTempDir returns t.TempDir() with symlinks resolved: on macOS the temp
+// dir lives under /var, a symlink to /private/var, and NewRequest resolves
+// executable paths.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

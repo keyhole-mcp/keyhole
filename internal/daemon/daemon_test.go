@@ -509,8 +509,13 @@ func TestStatusAndApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the daemon stores the canonical dir (macOS: /var -> /private/var)
+	dir, err := filepath.EvalSymlinks(e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Join(st.Providers, ",") != "keyring" || len(st.Profiles) != 1 || st.Profiles[0].ID != r.Profile ||
-		strings.Join(st.Profiles[0].Servers, ",") != "srv" || st.Profiles[0].ProjectDir != e.project {
+		strings.Join(st.Profiles[0].Servers, ",") != "srv" || st.Profiles[0].ProjectDir != dir {
 		t.Fatalf("status %+v", st)
 	}
 	ap, err := e.client.Approvals()
