@@ -61,7 +61,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().String("config", "", "daemon config file (default: platform config directory)")
 	root.AddCommand(
 		newDaemonCmd(), newApplyCmd(), newRemoveCmd(), newStatusCmd(), newPruneCmd(),
-		newApprovalsCmd(), newApproveCmd(), newDenyCmd(), newSecretCmd(),
+		newApprovalsCmd(), newApproveCmd(), newDenyCmd(), newSecretCmd(), newServiceCmd(),
 	)
 	return root
 }
