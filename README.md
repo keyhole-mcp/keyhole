@@ -48,7 +48,7 @@ keyhole service status
 - macOS: writes `~/Library/LaunchAgents/fi.mahe.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`.
 - Reinstalling restarts the service so a new binary or `PATH` takes effect.
 - The absolute entries of the `PATH` of the shell that runs `install` (empty and relative entries are dropped) are stored in the service, because service managers start with a minimal `PATH` and stdio backends such as `npx` or `uvx` would not be found. Reinstall after changing your `PATH`. `install` refuses an executable path or `PATH` containing control characters.
-- On Linux the approval dialog needs `DISPLAY` or `WAYLAND_DISPLAY` in the systemd user environment. If they are missing, `install` prints `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`; run it (or add it to your session startup).
+- On Linux the approval dialog needs `DISPLAY` or `WAYLAND_DISPLAY` in the systemd user environment. keyhole reads that environment (`systemctl --user show-environment`) at each dialog, so it works even when the service starts before the desktop session. Most desktops export these variables at login. If they are missing, `install` prints `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`; run it (or add it to your session startup). keyhole does not need a restart afterwards.
 
 `keyhole daemon` runs the daemon in the foreground instead.
 
@@ -238,7 +238,7 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 ## Troubleshooting
 
 - `keyhole daemon is not running`: start it with `keyhole service install` (or `keyhole daemon` in a terminal). Check `systemctl --user status keyhole` (Linux) or `~/Library/Logs/keyhole.log` (macOS).
-- No approval dialog and a "no GUI" error: the daemon has no `DISPLAY` or `WAYLAND_DISPLAY`. Run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`, then `systemctl --user restart keyhole`. Install `zenity` or `kdialog` if neither exists. On a headless machine use `approval.headless = "cli"`.
+- No approval dialog and a "no GUI" error: neither the systemd user environment nor the daemon's own environment has `DISPLAY` or `WAYLAND_DISPLAY`. Run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY` in your desktop session; the next dialog uses it without restarting keyhole. Install `zenity` or `kdialog` if neither exists. On a headless machine use `approval.headless = "cli"`.
 - Harness reports a connection timeout on first use: the approval dialog was still open. Answer it faster or raise Claude Code's MCP server startup timeout (e.g. `MCP_TIMEOUT=90000 claude`, milliseconds); for Codex raise `startup_timeout_sec`.
 - Port in use: another process holds `listen`. Change `listen` in the config and run `keyhole apply` again so the emitted URLs change.
 - A server is `denied` after repeated denials: run `keyhole approvals revoke <server>` in the project to reset its denial counters, then `keyhole apply` to ask again.

@@ -220,7 +220,7 @@ func installSystemd(unitPath string, content []byte, opts Options) error {
 		return nil // the hint is best effort
 	}
 	if !hasEnv(out, "DISPLAY") && !hasEnv(out, "WAYLAND_DISPLAY") {
-		fmt.Fprintf(opts.Hint, "DISPLAY and WAYLAND_DISPLAY are not set in the systemd user environment; approval dialogs need them. Run:\n  %s\n", ImportEnvironmentCmd)
+		fmt.Fprintf(opts.Hint, "DISPLAY and WAYLAND_DISPLAY are not set in the systemd user environment yet; approval dialogs need them. Most desktops export them at login. Otherwise run (no restart of keyhole needed, each dialog reads them anew):\n  %s\n", ImportEnvironmentCmd)
 	}
 	return nil
 }

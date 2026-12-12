@@ -21,6 +21,7 @@ keyhole must keep secrets out of files and git, and must not become a secret ora
 - `headless = "cli"` gives no protection against an unsandboxed agent: the agent can run the same CLI command to approve its own request. It exists for headless hosts where no human-facing dialog is possible.
 - `Revoke` through the control socket resets denial counters; any same-UID caller can do it, so the rate limit only slows opportunistic abuse.
 - Backend stderr is logged at info, so a backend that prints a secret to stderr puts it in the daemon log on disk; `log_level = "warn"` drops those lines.
+- On Linux the dialog follows the systemd user manager's environment, read at each dialog. Any same-UID process can change it (`systemctl --user set-environment`), so an unsandboxed agent could point dialogs at a display it controls. That is the same tier as restarting the daemon with a modified environment; only a sandbox prevents it.
 - The executable is hashed and later executed in separate steps. The backend must exec `Request.Executable` (the hashed, symlink-resolved path); a same-UID attacker can still swap the file between hashing and exec.
 
 ## Consequences

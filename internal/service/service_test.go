@@ -222,6 +222,11 @@ func TestInstallSystemdDisplayHint(t *testing.T) {
 			if !strings.Contains(hint.String(), hintCmd) {
 				t.Errorf("hint = %q", hint.String())
 			}
+			// The dialog reads the user manager environment live, so the
+			// hint must not ask for a restart.
+			if !strings.Contains(hint.String(), "no restart") || strings.Contains(hint.String(), "systemctl --user restart") {
+				t.Errorf("hint should say no restart is needed: %q", hint.String())
+			}
 		})
 	}
 	// show-environment failing: no hint, no error.
