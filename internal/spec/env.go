@@ -146,6 +146,9 @@ func Resolve(ctx context.Context, s Server, projectDir string, r *secrets.Resolv
 			return Resolved{}, err
 		}
 		for _, k := range sortedKeys(set) {
+			if !ValidEnvKey(k) {
+				return Resolved{}, fmt.Errorf("envFrom %s: invalid env key %q", e, k)
+			}
 			l.set(k, set[k].Reveal())
 		}
 	}

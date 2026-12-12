@@ -126,10 +126,28 @@ func TestRelativeCwd(t *testing.T) {
 }
 
 func TestResolveErrorNamesNoSecret(t *testing.T) {
-	r := newResolver(&secrets.Fake{SchemeName: "keyring"})
-	_, err := Resolve(context.Background(), Server{Command: "c", Env: map[string]string{"A": "${keyring:nope}"}}, "/p", r, config.EnvConfig{})
+	r := newResolver(&secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": "KNOWNSECRET"}})
+	_, err := Resolve(context.Background(), Server{Command: "c", Env: map[string]string{
+		"A": "${keyring:tok}", "B": "x${keyring:nope}"}}, "/p", r, config.EnvConfig{})
 	if err == nil {
 		t.Fatal("want error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "env B") || !strings.Contains(msg, "${keyring:nope}") {
+		t.Errorf("error should name field and ref: %v", err)
+	}
+	if strings.Contains(msg, "KNOWNSECRET") {
+		t.Errorf("error leaks secret: %v", err)
+	}
+}
+
+func TestResolveRejectsBadEnvFromKeys(t *testing.T) {
+	for _, key := range []string{"", "A=B", "A\x00B"} {
+		f := &secrets.Fake{SchemeName: "op-env", Sets: map[string]map[string]string{"E": {key: "SECRETVAL"}}}
+		_, err := Resolve(context.Background(), Server{Command: "c", EnvFrom: []string{"op-env:E"}}, "/p", newResolver(f), config.EnvConfig{})
+		if err == nil || !strings.Contains(err.Error(), "op-env:E") || strings.Contains(err.Error(), "SECRETVAL") {
+			t.Errorf("key %q: err = %v", key, err)
+		}
 	}
 }
 

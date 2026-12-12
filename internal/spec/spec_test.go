@@ -106,3 +106,29 @@ func TestHashIgnoresMapOrder(t *testing.T) {
 		t.Fatal("inferred type must normalize")
 	}
 }
+
+func TestValidateRefsInCommandAndCwd(t *testing.T) {
+	for field, sv := range map[string]Server{
+		"command": {Command: "${keyring:x}"},
+		"cwd":     {Command: "c", Cwd: "${keyring:x}"},
+	} {
+		err := File{MCPServers: map[string]Server{"gh": sv}}.Validate()
+		if err == nil || !strings.Contains(err.Error(), `server "gh"`) || !strings.Contains(err.Error(), "not allowed in "+field) {
+			t.Errorf("%s: err = %v", field, err)
+		}
+	}
+	ok := File{MCPServers: map[string]Server{"gh": {Command: "c$${x}", Cwd: "$${y}"}}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateEnvKeys(t *testing.T) {
+	for _, k := range []string{"", "A=B", "A\x00B"} {
+		f := File{MCPServers: map[string]Server{"gh": {Command: "c", Env: map[string]string{k: "v"}}}}
+		err := f.Validate()
+		if err == nil || !strings.Contains(err.Error(), `server "gh"`) {
+			t.Errorf("key %q: err = %v", k, err)
+		}
+	}
+}

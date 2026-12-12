@@ -112,10 +112,17 @@ func (s Server) validate() error {
 		}
 		return nil
 	}
-	for what, v := range map[string]string{"command": s.Command, "cwd": s.Cwd, "url": s.URL} {
-		if err := check(what, v); err != nil {
-			return err
+	for what, v := range map[string]string{"command": s.Command, "cwd": s.Cwd} {
+		refs, err := subst.Parse(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", what, err)
 		}
+		if len(refs) > 0 {
+			return fmt.Errorf("references are not allowed in %s", what)
+		}
+	}
+	if err := check("url", s.URL); err != nil {
+		return err
 	}
 	for i, a := range s.Args {
 		if err := check(fmt.Sprintf("args[%d]", i), a); err != nil {
@@ -123,6 +130,9 @@ func (s Server) validate() error {
 		}
 	}
 	for k, v := range s.Env {
+		if !ValidEnvKey(k) {
+			return fmt.Errorf("env key %q is invalid (must be non-empty without '=' or NUL)", k)
+		}
 		if err := check("env "+k, v); err != nil {
 			return err
 		}
@@ -138,6 +148,11 @@ func (s Server) validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidEnvKey reports whether k can be used as an environment variable name.
+func ValidEnvKey(k string) bool {
+	return k != "" && !strings.ContainsAny(k, "=\x00")
 }
 
 // ParseEnvFrom parses an envFrom entry "<scheme>:<ref>".
