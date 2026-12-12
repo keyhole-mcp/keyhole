@@ -11,6 +11,16 @@ import (
 // GUI shows a native dialog (osascript on macOS, zenity or kdialog on Linux).
 type GUI struct{}
 
+// zenityArgs: no markup, Cancel focused by default, text as one argv element.
+func zenityArgs(msg string) []string {
+	return []string{"--question", "--title=keyhole", "--no-markup", "--no-wrap", "--default-cancel", "--text=" + msg}
+}
+
+// kdialogArgs uses the warning variant; kdialog has no option to default to No.
+func kdialogArgs(msg string) []string {
+	return []string{"--title", "keyhole", "--warningyesno", kdialogText(msg)}
+}
+
 // kdialogText renders msg literally: kdialog treats HTML-looking text as rich
 // text, so everything is escaped and wrapped explicitly.
 func kdialogText(msg string) string {

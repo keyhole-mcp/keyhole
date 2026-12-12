@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -43,14 +44,14 @@ func TestApprovedIsRemembered(t *testing.T) {
 	g := NewGate(f, cfg3, time.Second)
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
 	for i := 0; i < 2; i++ {
-		if err := g.Check(context.Background(), r, "h1"); err != nil {
+		if err := g.Check(context.Background(), r); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if n := len(f.AskedList()); n != 1 {
 		t.Fatalf("asked %d", n)
 	}
-	if l := g.List(); len(l) != 1 || l[0].Server != "srv" || l[0].SpecHash != "h1" || l[0].ExecSHA256 != r.ExecSHA256 {
+	if l := g.List(); len(l) != 1 || l[0].Server != "srv" || l[0].SpecHash != r.SpecHash || r.SpecHash == "" || l[0].ExecSHA256 != r.ExecSHA256 {
 		t.Fatalf("list %+v", l)
 	}
 }
@@ -59,8 +60,10 @@ func TestSpecChangeReasks(t *testing.T) {
 	f := &Fake{Answer: true}
 	g := NewGate(f, cfg3, time.Second)
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
-	_ = g.Check(context.Background(), r, "h1")
-	_ = g.Check(context.Background(), r, "h2")
+	_ = g.Check(context.Background(), r)
+	r2 := r
+	r2.SpecHash = "other"
+	_ = g.Check(context.Background(), r2)
 	if n := len(f.AskedList()); n != 2 {
 		t.Fatalf("asked %d", n)
 	}
@@ -76,7 +79,7 @@ func TestExecHashChangeReasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = g.Check(context.Background(), r1, "h")
+	_ = g.Check(context.Background(), r1)
 	if err := os.WriteFile(exe, []byte("v2-tampered"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +87,7 @@ func TestExecHashChangeReasks(t *testing.T) {
 	if r1.ExecSHA256 == r2.ExecSHA256 {
 		t.Fatal("hash unchanged")
 	}
-	_ = g.Check(context.Background(), r2, "h")
+	_ = g.Check(context.Background(), r2)
 	if n := len(f.AskedList()); n != 2 {
 		t.Fatalf("asked %d", n)
 	}
@@ -93,7 +96,7 @@ func TestExecHashChangeReasks(t *testing.T) {
 func TestDeniedReturnsErrDenied(t *testing.T) {
 	g := NewGate(&Fake{Answer: false}, cfg3, time.Second)
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
-	if err := g.Check(context.Background(), r, "h"); !errors.Is(err, ErrDenied) {
+	if err := g.Check(context.Background(), r); !errors.Is(err, ErrDenied) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -103,11 +106,11 @@ func TestAutoDenyAfterThree(t *testing.T) {
 	g := NewGate(f, cfg3, time.Second)
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
 	for i := 0; i < 3; i++ {
-		if err := g.Check(context.Background(), r, "h"); !errors.Is(err, ErrDenied) {
+		if err := g.Check(context.Background(), r); !errors.Is(err, ErrDenied) {
 			t.Fatalf("%d: %v", i, err)
 		}
 	}
-	if err := g.Check(context.Background(), r, "h"); !errors.Is(err, ErrAutoDenied) {
+	if err := g.Check(context.Background(), r); !errors.Is(err, ErrAutoDenied) {
 		t.Fatalf("4th: %v", err)
 	}
 	if n := len(f.AskedList()); n != 3 {
@@ -115,7 +118,7 @@ func TestAutoDenyAfterThree(t *testing.T) {
 	}
 	g.Revoke(r.Profile, r.Server)
 	f.SetAnswer(true)
-	if err := g.Check(context.Background(), r, "h"); err != nil {
+	if err := g.Check(context.Background(), r); err != nil {
 		t.Fatalf("after revoke: %v", err)
 	}
 }
@@ -124,18 +127,18 @@ func TestTimeoutAndNoGUINotCountedAsDenial(t *testing.T) {
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
 	f := &Fake{Block: true}
 	g := NewGate(f, config.ApprovalConfig{MaxDenials: 1}, 30*time.Millisecond)
-	err := g.Check(context.Background(), r, "h")
+	err := g.Check(context.Background(), r)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err %v", err)
 	}
 	f.SetErr(ErrNoGUI)
 	f.SetBlock(false)
-	if err := g.Check(context.Background(), r, "h"); !errors.Is(err, ErrNoGUI) {
+	if err := g.Check(context.Background(), r); !errors.Is(err, ErrNoGUI) {
 		t.Fatalf("err %v", err)
 	}
 	f.SetErr(nil)
 	f.SetAnswer(true)
-	if err := g.Check(context.Background(), r, "h"); err != nil {
+	if err := g.Check(context.Background(), r); err != nil {
 		t.Fatalf("should not be auto denied: %v", err)
 	}
 }
@@ -150,7 +153,7 @@ func TestConcurrentChecksOneDialog(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- g.Check(context.Background(), r, "h")
+			errs <- g.Check(context.Background(), r)
 		}()
 	}
 	wg.Wait()
@@ -169,7 +172,7 @@ func TestNoRefsNoPrompt(t *testing.T) {
 	f := &Fake{Answer: false}
 	g := NewGate(f, cfg3, time.Second)
 	r := mustReq(t, spec.Server{Command: writeExe(t, "a")})
-	if err := g.Check(context.Background(), r, "h"); err != nil {
+	if err := g.Check(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.AskedList()) != 0 {
@@ -181,12 +184,12 @@ func TestRevoke(t *testing.T) {
 	f := &Fake{Answer: true}
 	g := NewGate(f, cfg3, time.Second)
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
-	_ = g.Check(context.Background(), r, "h")
+	_ = g.Check(context.Background(), r)
 	g.Revoke(r.Profile, r.Server)
 	if len(g.List()) != 0 {
 		t.Fatal("still listed")
 	}
-	_ = g.Check(context.Background(), r, "h")
+	_ = g.Check(context.Background(), r)
 	if n := len(f.AskedList()); n != 2 {
 		t.Fatalf("asked %d", n)
 	}
@@ -242,6 +245,9 @@ func TestNewRequestResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if h.URL != "http://x/mcp" || len(h.Headers) != 1 || !h.Headers[0].Secret || h.Headers[0].Display != "${keyring:t}" || h.SpecHash == "" {
+		t.Fatalf("%+v", h)
+	}
 	if h.Command != "" || h.Executable != "" || h.ExecSHA256 != "" || len(h.Args) != 0 || len(h.Refs) != 1 || h.Refs[0] != "${keyring:t}" {
 		t.Fatalf("%+v", h)
 	}
@@ -252,14 +258,18 @@ func TestDialogText(t *testing.T) {
 		Profile: "p", ProjectDir: "/home/u/proj", Server: "srv", Command: "npx",
 		Args: []string{"-y", "pkg"}, Cwd: "/home/u/proj", Executable: "/usr/bin/npx",
 		ExecSHA256: strings.Repeat("ab", 32), Refs: []string{"${keyring:tok}", "${op://v/i/f}"},
-		Unpinnable: true,
+		Unpinnable: true, URL: "", EnvFrom: []string{"op-env:dev-tools"},
+		Env:     []Binding{{"PATH", "/evil", false}, {"MODE", "fast", false}, {"TOKEN", "${keyring:tok}", true}},
+		Headers: []Binding{{"Authorization", "Bearer ${keyring:h}", true}},
 	}
 	txt := r.DialogText()
 	first := strings.SplitN(txt, "\n", 2)[0]
 	if first != `keyhole: allow project "/home/u/proj" to run server "srv" with secrets?` {
 		t.Fatalf("first line %q", first)
 	}
-	for _, want := range []string{"npx", "-y", "pkg", "/usr/bin/npx", "abababababab", "${keyring:tok}", "${op://v/i/f}", "WARNING: npx runs code that keyhole cannot pin."} {
+	for _, want := range []string{"npx", "-y", "pkg", "/usr/bin/npx", "abababababab", "${keyring:tok}", "${op://v/i/f}", "WARNING: npx runs code that keyhole cannot pin.",
+		"profile: p", "MODE=fast", "TOKEN ← ${keyring:tok}", "header Authorization ← Bearer ${keyring:h}",
+		"envFrom ← op-env:dev-tools", "WARNING: env PATH can change what code runs"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in\n%s", want, txt)
 		}
@@ -267,9 +277,19 @@ func TestDialogText(t *testing.T) {
 	if strings.Contains(txt, strings.Repeat("ab", 20)) {
 		t.Error("full hash shown")
 	}
-	r.Unpinnable = false
+	if strings.Contains(txt, "WARNING: env MODE") {
+		t.Error("MODE is not dangerous")
+	}
+	if txt != r.DialogText() {
+		t.Error("nondeterministic")
+	}
+	r.Unpinnable, r.Env = false, nil
 	if strings.Contains(r.DialogText(), "WARNING") {
 		t.Error("unexpected warning")
+	}
+	h := Request{ProjectDir: "/p", Server: "s", URL: "https://h/mcp?k=${keyring:k}", Refs: []string{"${keyring:k}"}}
+	if ht := h.DialogText(); !strings.Contains(ht, "url: https://h/mcp?k=${keyring:k}") {
+		t.Errorf("url missing:\n%s", ht)
 	}
 }
 
@@ -303,7 +323,7 @@ func TestCLIQueue(t *testing.T) {
 	g := NewGate(q, cfg3, 2*time.Second)
 	r := mustReq(t, secretSpec(writeExe(t, "a")))
 	done := make(chan error, 1)
-	go func() { done <- g.Check(context.Background(), r, "h") }()
+	go func() { done <- g.Check(context.Background(), r) }()
 	var p []PendingEntry
 	for i := 0; i < 200 && len(p) == 0; i++ {
 		time.Sleep(10 * time.Millisecond)
@@ -326,7 +346,7 @@ func TestCLIQueue(t *testing.T) {
 	}
 	// deny path
 	r2 := mustReq(t, secretSpec(writeExe(t, "b")))
-	go func() { done <- g.Check(context.Background(), r2, "h") }()
+	go func() { done <- g.Check(context.Background(), r2) }()
 	p = nil
 	for i := 0; i < 200 && len(p) == 0; i++ {
 		time.Sleep(10 * time.Millisecond)
@@ -337,5 +357,179 @@ func TestCLIQueue(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, ErrDenied) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestDialogTextInvisibleAndSeparators(t *testing.T) {
+	bad := []rune{0x2028, 0x2029, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800, 0x202E, 0x200B, 0x00A0, 0x0085}
+	for _, c := range bad {
+		r := Request{ProjectDir: "/p" + string(c) + "q", Server: "s", Command: "c", Args: []string{"a" + string(c) + "FAKE"},
+			Refs: []string{"${keyring:t}"}, Env: []Binding{{"K", "v" + string(c) + "w", false}}}
+		txt := r.DialogText()
+		if strings.ContainsRune(txt, c) {
+			t.Errorf("%U survived", c)
+		}
+		if !strings.Contains(txt, "aFAKE") {
+			t.Errorf("%U: arg mangled\n%s", c, txt)
+		}
+	}
+}
+
+func TestDialogTextHiddenWarning(t *testing.T) {
+	r := Request{ProjectDir: "/p", Server: "s", Command: "c", Args: []string{strings.Repeat("x", 300)}, Refs: []string{"${keyring:t}"}}
+	if !strings.Contains(r.DialogText(), "WARNING: some arguments or values are hidden") {
+		t.Error("no warning for long value")
+	}
+	r.Args = nil
+	for i := 0; i < 25; i++ {
+		r.Args = append(r.Args, "a")
+	}
+	if !strings.Contains(r.DialogText(), "WARNING: some arguments or values are hidden") {
+		t.Error("no warning for long list")
+	}
+	r.Args = []string{"a"}
+	if strings.Contains(r.DialogText(), "hidden") {
+		t.Error("spurious warning")
+	}
+}
+
+func TestPairDenialsAcrossSpecVariants(t *testing.T) {
+	f := &Fake{Answer: false}
+	g := NewGate(f, cfg3, time.Second)
+	r := mustReq(t, secretSpec(writeExe(t, "a")))
+	for i := 0; i < 3; i++ {
+		v := r
+		v.SpecHash = "variant" + string(rune('a'+i))
+		if err := g.Check(context.Background(), v); !errors.Is(err, ErrDenied) {
+			t.Fatalf("%d: %v", i, err)
+		}
+	}
+	v := r
+	v.SpecHash = "fresh"
+	if err := g.Check(context.Background(), v); !errors.Is(err, ErrAutoDenied) {
+		t.Fatalf("variant: %v", err)
+	}
+	if len(f.AskedList()) != 3 {
+		t.Fatal("asked again")
+	}
+	g.Revoke(r.Profile, r.Server)
+	f.SetAnswer(true)
+	if err := g.Check(context.Background(), v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDialogsSerialized(t *testing.T) {
+	f := &Fake{Answer: true, Delay: 40 * time.Millisecond}
+	g := NewGate(f, cfg3, 5*time.Second)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := mustReq(t, secretSpec(writeExe(t, "a")))
+			r.Server = "s" + string(rune('a'+i))
+			if err := g.Check(context.Background(), r); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(f.AskedList()) != 4 || f.MaxActive() != 1 {
+		t.Fatalf("asked %d, max active %d", len(f.AskedList()), f.MaxActive())
+	}
+}
+
+func TestWaiterRespectsOwnContext(t *testing.T) {
+	f := &Fake{Answer: true, Delay: 300 * time.Millisecond}
+	g := NewGate(f, cfg3, 5*time.Second)
+	r := mustReq(t, secretSpec(writeExe(t, "a")))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if err := g.Check(ctx, r); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err %v", err)
+	}
+	// dialog continues; a later check sees the shared outcome
+	if err := g.Check(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.AskedList()) != 1 {
+		t.Fatal("asked twice")
+	}
+}
+
+type panicApprover struct{}
+
+func (panicApprover) Ask(context.Context, Request) (bool, error) { panic("boom") }
+
+func TestPanickingApproverDoesNotWedge(t *testing.T) {
+	g := NewGate(panicApprover{}, cfg3, time.Second)
+	r := mustReq(t, secretSpec(writeExe(t, "a")))
+	for i := 0; i < 2; i++ {
+		done := make(chan error, 1)
+		go func() { done <- g.Check(context.Background(), r) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("want error")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("wedged")
+		}
+	}
+}
+
+func TestSymlinkResolvedAndFIFORejected(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real")
+	_ = os.WriteFile(target, []byte("x"), 0o755)
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewRequest("p", dir, "s", spec.Server{Command: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Executable != target || r.ExecLink != link {
+		t.Fatalf("%+v", r)
+	}
+	r.Refs = []string{"${keyring:t}"}
+	if !strings.Contains(r.DialogText(), "executable: "+link+" -> "+target) {
+		t.Fatalf("%s", r.DialogText())
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := NewRequest("p", dir, "s", spec.Server{Command: fifo}); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("fifo accepted")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fifo hang")
+	}
+}
+
+func TestUnpinnableNames(t *testing.T) {
+	for _, n := range []string{"python3.12", "node22", "ruby3", "perl5", "env", "bunx", "pipx", "docker", "podman", "npx", "bash"} {
+		if !isUnpinnable(n) {
+			t.Errorf("%s should be unpinnable", n)
+		}
+	}
+	if isUnpinnable("my-server") {
+		t.Error("my-server")
+	}
+	dir := t.TempDir()
+	real := filepath.Join(dir, "node")
+	_ = os.WriteFile(real, []byte("x"), 0o755)
+	link := filepath.Join(dir, "innocent")
+	_ = os.Symlink(real, link)
+	r, err := NewRequest("p", dir, "s", spec.Server{Command: link})
+	if err != nil || !r.Unpinnable {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

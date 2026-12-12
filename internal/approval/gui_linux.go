@@ -15,9 +15,9 @@ func (GUI) Ask(ctx context.Context, r Request) (bool, error) {
 	}
 	msg := r.DialogText()
 	if tool == "zenity" {
-		return runDialog(ctx, path, []string{"--question", "--title=keyhole", "--no-markup", "--no-wrap", "--text=" + msg}, 1)
+		return runDialog(ctx, path, zenityArgs(msg), 1)
 	}
-	return runDialog(ctx, path, []string{"--title", "keyhole", "--yesno", kdialogText(msg)}, 1, 2)
+	return runDialog(ctx, path, kdialogArgs(msg), 1, 2)
 }
 
 // pickLinuxDialog finds a usable dialog tool or returns ErrNoGUI.

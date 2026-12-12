@@ -33,6 +33,8 @@ type Entry struct {
 
 type key struct{ profile, server, specHash, execSHA string }
 
+type pair struct{ profile, server string }
+
 type flight struct {
 	done chan struct{}
 	err  error
@@ -43,71 +45,90 @@ type Gate struct {
 	approver Approver
 	max      int
 	timeout  time.Duration
+	dialog   chan struct{} // one dialog at a time
 
-	mu       sync.Mutex
-	approved map[key]Entry
-	denials  map[key]int
-	inflight map[key]*flight
+	mu          sync.Mutex
+	approved    map[key]Entry
+	denials     map[key]int
+	pairDenials map[pair]int
+	inflight    map[key]*flight
 }
 
 func NewGate(a Approver, cfg config.ApprovalConfig, timeout time.Duration) *Gate {
 	return &Gate{
-		approver: a, max: cfg.MaxDenials, timeout: timeout,
-		approved: map[key]Entry{}, denials: map[key]int{}, inflight: map[key]*flight{},
+		approver: a, max: cfg.MaxDenials, timeout: timeout, dialog: make(chan struct{}, 1),
+		approved: map[key]Entry{}, denials: map[key]int{}, pairDenials: map[pair]int{}, inflight: map[key]*flight{},
 	}
 }
 
 // Check returns nil when the request is approved (now or earlier). Specs
 // without references need no approval.
-func (g *Gate) Check(ctx context.Context, r Request, specHash string) error {
+func (g *Gate) Check(ctx context.Context, r Request) error {
 	if len(r.Refs) == 0 {
 		return nil
 	}
-	k := key{r.Profile, r.Server, specHash, r.ExecSHA256}
+	k := key{r.Profile, r.Server, r.SpecHash, r.ExecSHA256}
+	p := pair{r.Profile, r.Server}
 	g.mu.Lock()
 	if _, ok := g.approved[k]; ok {
 		g.mu.Unlock()
 		return nil
 	}
-	if g.max > 0 && g.denials[k] >= g.max {
+	if g.max > 0 && (g.denials[k] >= g.max || g.pairDenials[p] >= g.max) {
 		g.mu.Unlock()
 		return ErrAutoDenied
 	}
-	if f, ok := g.inflight[k]; ok {
-		g.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	f, ok := g.inflight[k]
+	if !ok {
+		f = &flight{done: make(chan struct{})}
+		g.inflight[k] = f
+		go g.run(k, p, f, r)
 	}
-	f := &flight{done: make(chan struct{})}
-	g.inflight[k] = f
 	g.mu.Unlock()
-
-	err := g.ask(ctx, r)
-
-	g.mu.Lock()
-	switch {
-	case err == nil:
-		delete(g.denials, k)
-		g.approved[k] = Entry{r.Profile, r.Server, specHash, r.ExecSHA256, time.Now()}
-	case errors.Is(err, ErrDenied):
-		g.denials[k]++
+	select {
+	case <-f.done:
+		return f.err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	delete(g.inflight, k)
-	f.err = err
-	g.mu.Unlock()
-	close(f.done)
-	return err
 }
 
-func (g *Gate) ask(ctx context.Context, r Request) error {
-	actx, cancel := context.WithTimeout(ctx, g.timeout)
+// run asks once for a key. It is independent of any caller's context so that
+// one waiter giving up does not abort the dialog for the others.
+func (g *Gate) run(k key, p pair, f *flight, r Request) {
+	var err error
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = errors.New("approver panicked")
+		}
+		g.mu.Lock()
+		switch {
+		case err == nil:
+			delete(g.denials, k)
+			g.approved[k] = Entry{r.Profile, r.Server, r.SpecHash, r.ExecSHA256, time.Now()}
+		case errors.Is(err, ErrDenied):
+			g.denials[k]++
+			g.pairDenials[p]++
+		}
+		delete(g.inflight, k)
+		f.err = err
+		g.mu.Unlock()
+		close(f.done)
+	}()
+	err = g.ask(r)
+}
+
+func (g *Gate) ask(r Request) error {
+	ctx, cancel := context.WithTimeout(context.Background(), g.timeout)
 	defer cancel()
-	ok, err := g.approver.Ask(actx, r)
-	if actx.Err() != nil && ctx.Err() == nil {
+	select {
+	case g.dialog <- struct{}{}:
+		defer func() { <-g.dialog }()
+	case <-ctx.Done():
+		return fmt.Errorf("approval timed out after %s: %w", g.timeout, context.DeadlineExceeded)
+	}
+	ok, err := g.approver.Ask(ctx, r)
+	if ctx.Err() != nil {
 		return fmt.Errorf("approval timed out after %s: %w", g.timeout, context.DeadlineExceeded)
 	}
 	if err != nil {
@@ -154,6 +175,7 @@ func (g *Gate) Revoke(profile, server string) {
 			delete(g.denials, k)
 		}
 	}
+	delete(g.pairDenials, pair{profile, server})
 }
 
 // Pending lists requests waiting for a CLI decision; empty for other approvers.

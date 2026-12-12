@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,3 +47,14 @@ func TestParseOsascript(t *testing.T) {
 type exitErr struct{ s string }
 
 func (e *exitErr) Error() string { return e.s }
+
+func TestDefaultButtonIsDeny(t *testing.T) {
+	z := zenityArgs("m")
+	if !slices.Contains(z, "--default-cancel") || !slices.Contains(z, "--no-markup") || z[len(z)-1] != "--text=m" {
+		t.Fatalf("%q", z)
+	}
+	k := kdialogArgs("m")
+	if !slices.Contains(k, "--warningyesno") {
+		t.Fatalf("%q", k)
+	}
+}
