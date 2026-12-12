@@ -96,9 +96,8 @@ type rig struct {
 	env     []string
 	state   string
 	project string
-	cmd     *exec.Cmd
+	proc    *proc
 	logs    *syncBuf
-	done    chan error
 }
 
 func freePort(t *testing.T) int {
@@ -170,7 +169,7 @@ t = %q
 		"XDG_STATE_HOME=" + stateHome,
 		"XDG_RUNTIME_DIR=" + runtimeDir,
 	}
-	r := &rig{t: t, bin: bin, env: env, state: stateHome, project: project, logs: &syncBuf{}, done: make(chan error, 1)}
+	r := &rig{t: t, bin: bin, env: env, state: stateHome, project: project, logs: &syncBuf{}}
 	r.startDaemon(filepath.Join(runtimeDir, "keyhole", "control.sock"))
 	return r
 }
@@ -184,38 +183,74 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func (r *rig) startDaemon(sock string) {
-	r.t.Helper()
-	r.cmd = exec.Command(r.bin, "daemon")
-	r.cmd.Env = r.env
-	r.cmd.Stderr = r.logs
-	if err := r.cmd.Start(); err != nil {
-		r.t.Fatal(err)
+// proc is a started process whose exit is observed by exactly one goroutine,
+// so any number of readers can wait on exited without consuming a result.
+type proc struct {
+	cmd     *exec.Cmd
+	exited  chan struct{}
+	exitErr error // valid after exited is closed
+}
+
+func startProc(cmd *exec.Cmd) (*proc, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
-	go func() { r.done <- r.cmd.Wait() }()
-	r.t.Cleanup(func() {
-		select {
-		case <-r.done:
-		default:
-			_ = r.cmd.Process.Kill()
-			<-r.done
-		}
-	})
-	deadline := time.Now().Add(15 * time.Second)
+	p := &proc{cmd: cmd, exited: make(chan struct{})}
+	go func() {
+		p.exitErr = cmd.Wait()
+		close(p.exited)
+	}()
+	return p, nil
+}
+
+// kill stops the process if it is still running and waits (bounded) for it.
+func (p *proc) kill() {
+	select {
+	case <-p.exited:
+		return
+	default:
+	}
+	_ = p.cmd.Process.Kill()
+	select {
+	case <-p.exited:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// waitReady waits until the unix socket accepts connections. It returns an
+// error promptly if the process exits first or the timeout passes.
+func (p *proc) waitReady(sock string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
 	for {
 		if c, err := net.Dial("unix", sock); err == nil {
 			_ = c.Close()
-			return
+			return nil
 		}
 		select {
-		case err := <-r.done:
-			r.t.Fatalf("daemon exited early: %v\n%s", err, r.logs)
+		case <-p.exited:
+			return fmt.Errorf("process exited early: %v", p.exitErr)
 		default:
 		}
 		if time.Now().After(deadline) {
-			r.t.Fatalf("control socket never appeared\n%s", r.logs)
+			return fmt.Errorf("control socket %s never appeared", sock)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (r *rig) startDaemon(sock string) {
+	r.t.Helper()
+	cmd := exec.Command(r.bin, "daemon")
+	cmd.Env = r.env
+	cmd.Stderr = r.logs
+	p, err := startProc(cmd)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.proc = p
+	r.t.Cleanup(p.kill)
+	if err := p.waitReady(sock, 15*time.Second); err != nil {
+		r.t.Fatalf("%v\n%s", err, r.logs)
 	}
 }
 
@@ -234,18 +269,17 @@ func (r *rig) keyhole(args ...string) string {
 
 func (r *rig) stop() {
 	r.t.Helper()
-	if err := r.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := r.proc.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		r.t.Fatal(err)
 	}
 	select {
-	case err := <-r.done:
-		if err != nil {
-			r.t.Fatalf("daemon did not exit cleanly: %v\n%s", err, r.logs)
+	case <-r.proc.exited:
+		if r.proc.exitErr != nil {
+			r.t.Fatalf("daemon did not exit cleanly: %v\n%s", r.proc.exitErr, r.logs)
 		}
 	case <-time.After(15 * time.Second):
 		r.t.Fatalf("daemon did not stop after SIGTERM\n%s", r.logs)
 	}
-	r.done <- nil // let the cleanup see a finished daemon
 }
 
 type endpoint struct {
