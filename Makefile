@@ -1,7 +1,7 @@
 VERSION ?= dev
 LDFLAGS := -X github.com/mahe-fi/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup build test test-integration lint fmt hooks-test
+.PHONY: setup build test test-integration lint fmt hooks-test release-snapshot
 
 setup:
 	git config core.hooksPath .githooks
@@ -23,3 +23,6 @@ fmt:
 
 hooks-test:
 	sh scripts/test-hooks.sh
+
+release-snapshot:
+	sh scripts/build-release.sh 0.0.0-snapshot $$(go env GOOS) $$(go env GOARCH)

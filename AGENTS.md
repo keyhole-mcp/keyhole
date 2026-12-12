@@ -21,7 +21,7 @@ internal/subst/     ${scheme:ref} secret reference parsing and expansion
 internal/secrets/   secret Value (redacted), provider registry, TTL-cached Resolver, test Fake
 internal/secrets/onepassword/  1Password provider (op, op-env) over the official SDK
 documentation/      architecture.md and adr/
-scripts/            test-hooks.sh
+scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
 ```
@@ -37,6 +37,7 @@ Update this section whenever a package or directory is added or removed.
 - `make lint`: golangci-lint.
 - `make fmt`: gofmt the tree.
 - `make hooks-test`: test the commit-msg hook.
+- `make release-snapshot`: build and package a host-platform release archive (`scripts/build-release.sh`).
 
 ## Testing rules
 

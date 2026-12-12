@@ -31,16 +31,46 @@ jobs:
             conventional-changelog-conventionalcommits
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.semrel.outputs.new_release_published == 'true'
-        uses: actions/setup-go@v5
+    outputs:
+      published: ${{ steps.semrel.outputs.new_release_published }}
+      version: ${{ steps.semrel.outputs.new_release_version }}
+
+  build:
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-latest, os: linux, arch: amd64}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64}
+          - {runner: macos-latest, os: darwin, arch: arm64}
+          - {runner: macos-latest, os: darwin, arch: amd64}
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - if: steps.semrel.outputs.new_release_published == 'true'
-        run: git fetch --tags --force
-      - if: steps.semrel.outputs.new_release_published == 'true'
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          args: release --clean
+      - name: Build and package
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: v${{ steps.semrel.outputs.new_release_version }}
+          CGO_ENABLED: "1"
+        run: |
+          if [ "${{ matrix.os }}-${{ matrix.arch }}" = darwin-amd64 ]; then
+            export CC="clang -arch x86_64"
+            export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
+          fi
+          sh scripts/build-release.sh "$VERSION" "${{ matrix.os }}" "${{ matrix.arch }}"
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v$VERSION" \
+            "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz" \
+            "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz.sha256" \
+            --clobber
