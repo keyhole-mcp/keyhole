@@ -710,3 +710,50 @@ func TestStopServer(t *testing.T) {
 		t.Fatalf("after p1/shr: %+v", e.m.Stats())
 	}
 }
+
+// Close stops backends in parallel, so shutdown takes about as long as the
+// slowest backend, not the sum of all of them.
+func TestCloseStopsBackendsInParallel(t *testing.T) {
+	const n, delay = 4, 400 * time.Millisecond
+	e := newEnv(t, time.Minute)
+	var sessions []*mcp.ClientSession
+	for i := range n {
+		d := e.def("p1", fmt.Sprintf("s%d", i), false)
+		d.Spec.Env["KEYHOLE_TESTSERVER_EXIT_DELAY_MS"] = fmt.Sprint(delay.Milliseconds())
+		b, err := e.m.Acquire(context.Background(), d, backend.Listener{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, b.Session())
+	}
+	start := time.Now()
+	e.m.Close()
+	took := time.Since(start)
+	if took < delay {
+		t.Fatalf("Close returned after %v, before the backends exited", took)
+	}
+	if took > 2*delay {
+		t.Fatalf("Close took %v for %d backends that each take %v to exit: not parallel", took, n, delay)
+	}
+	for _, s := range sessions {
+		if _, err := s.ListTools(context.Background(), nil); err == nil {
+			t.Fatal("session open after Close")
+		}
+	}
+}
+
+// Close gives up waiting after its stop timeout.
+func TestCloseWaitIsBounded(t *testing.T) {
+	defer backend.SetCloseTimeout(200 * time.Millisecond)()
+	e := newEnv(t, time.Minute)
+	d := e.def("p1", "slow", false)
+	d.Spec.Env["KEYHOLE_TESTSERVER_EXIT_DELAY_MS"] = "2000"
+	if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	e.m.Close()
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("Close waited %v past its 200ms timeout", took)
+	}
+}

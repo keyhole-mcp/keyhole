@@ -6,6 +6,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -294,7 +295,12 @@ func (m *Manager) sweep() {
 	}
 }
 
-// Close stops the sweeper and every backend; later Acquires fail.
+// closeTimeout bounds how long Close waits for backends to stop, so that
+// shutdown fits a service manager's stop timeout.
+var closeTimeout = 30 * time.Second
+
+// Close stops the sweeper and every backend, in parallel, waiting at most
+// closeTimeout; later Acquires fail.
 func (m *Manager) Close() {
 	if !m.closed.CompareAndSwap(false, true) {
 		return
@@ -308,7 +314,17 @@ func (m *Manager) Close() {
 	}
 	m.slots, m.byKey = map[string]*Backend{}, map[Key]*Backend{}
 	m.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, b := range bs {
-		b.stop(true)
+		wg.Go(func() { b.stop(true) })
+	}
+	stopped := make(chan struct{})
+	go func() { wg.Wait(); close(stopped) }()
+	t := time.NewTimer(closeTimeout)
+	defer t.Stop()
+	select {
+	case <-stopped:
+	case <-t.C:
+		slog.Warn("backends still stopping at shutdown timeout", "timeout", closeTimeout)
 	}
 }

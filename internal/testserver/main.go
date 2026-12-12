@@ -2,7 +2,8 @@
 //
 // KEYHOLE_TESTSERVER_MODE selects misbehavior: "partial-stderr" exits stderr
 // with an unterminated line; "garbage" writes non-JSON to stdout and sleeps
-// (its pid goes to KEYHOLE_TESTSERVER_PIDFILE).
+// (its pid goes to KEYHOLE_TESTSERVER_PIDFILE). KEYHOLE_TESTSERVER_EXIT_DELAY_MS
+// delays the exit after stdin closes, like a backend that is slow to stop.
 package main
 
 import (
@@ -31,7 +32,11 @@ func main() {
 		time.Sleep(time.Minute)
 		return
 	}
-	if err := server.New().Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+	err := server.New().Run(context.Background(), &mcp.StdioTransport{})
+	if ms, _ := strconv.Atoi(os.Getenv("KEYHOLE_TESTSERVER_EXIT_DELAY_MS")); ms > 0 {
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
