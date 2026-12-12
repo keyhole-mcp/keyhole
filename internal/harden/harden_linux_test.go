@@ -3,6 +3,7 @@
 package harden
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -52,12 +53,11 @@ func TestProcessHardensChild(t *testing.T) {
 	}
 	defer func() { _ = stdin.Close(); _ = cmd.Wait() }()
 
-	line := make([]byte, 128)
-	n, err := out.Read(line)
+	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("reading helper output %q: %v", line, err)
 	}
-	if got := strings.TrimSpace(string(line[:n])); got != "dumpable=0 core=0/0" {
+	if got := strings.TrimSpace(line); got != "dumpable=0 core=0/0" {
 		t.Fatalf("helper reported %q", got)
 	}
 

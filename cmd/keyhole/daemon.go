@@ -19,6 +19,13 @@ import (
 // replaces the approver and providers according to the [testing] config.
 var applyTesting func(cfg config.Config, o *daemon.Overrides, log *slog.Logger)
 
+// hardenProcess and loadDaemonConfig are seams for the test that checks the
+// daemon hardens itself before it loads config or resolves anything.
+var (
+	hardenProcess    = harden.Process
+	loadDaemonConfig = config.Load
+)
+
 // installDaemonLogger makes a JSON logger at level the process default, so
 // every package that logs through slog's default logger emits JSON too.
 func installDaemonLogger(w io.Writer, level slog.Level) *slog.Logger {
@@ -33,14 +40,14 @@ func newDaemonCmd() *cobra.Command {
 		Short: "Run the keyhole daemon in the foreground",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := harden.Process(); err != nil {
+			if err := hardenProcess(); err != nil {
 				return fmt.Errorf("harden daemon process: %w", err)
 			}
 			path, err := configPath(cmd)
 			if err != nil {
 				return err
 			}
-			cfg, err := config.Load(path)
+			cfg, err := loadDaemonConfig(path)
 			if err != nil {
 				return err
 			}
