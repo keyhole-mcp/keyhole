@@ -34,11 +34,7 @@ type cliEnv struct {
 
 func newCLIEnv(t *testing.T) *cliEnv {
 	t.Helper()
-	rt, err := os.MkdirTemp("", "khc") // short: unix socket path limit
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(rt) })
+	rt := testutil.ShortTempDir(t, "khc") // short: unix socket path limit
 	e := &cliEnv{
 		t:       t,
 		dirs:    paths.Dirs{Config: t.TempDir(), State: t.TempDir(), Runtime: filepath.Join(rt, "run")},

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,8 +45,7 @@ func moduleRoot() string {
 }
 
 func goBin() string {
-	p := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if _, err := os.Stat(p); err == nil {
+	if p, err := exec.LookPath("go"); err == nil {
 		return p
 	}
 	return "go"
@@ -95,9 +95,63 @@ type rig struct {
 	bin     string
 	env     []string
 	state   string
+	config  string // the daemon config file; it holds the fake secret
 	project string
 	proc    *proc
 	logs    *syncBuf
+}
+
+// layout is where the daemon under test finds its config, state and socket.
+type layout struct {
+	env    []string // HOME and, on Linux, XDG_* variables
+	config string   // config.toml path
+	state  string   // state dir
+	sock   string   // control socket path
+}
+
+// newLayout mirrors internal/paths for root. Linux uses XDG_* directories.
+// macOS ignores XDG and uses ~/Library/Application Support/keyhole for
+// everything, so HOME is moved under root; root must then be short (under
+// /tmp, not $TMPDIR) for the socket path to fit the 104-byte sun_path.
+func newLayout(t *testing.T, root string) layout {
+	t.Helper()
+	home := filepath.Join(root, "h")
+	var l layout
+	switch runtime.GOOS {
+	case "darwin":
+		dir := filepath.Join(home, "Library", "Application Support", "keyhole")
+		l = layout{
+			env:    []string{"HOME=" + home},
+			config: filepath.Join(dir, "config.toml"),
+			state:  dir,
+			sock:   filepath.Join(dir, "control.sock"),
+		}
+	default:
+		cfgHome, stateHome, runtimeDir := filepath.Join(root, "c"), filepath.Join(root, "s"), filepath.Join(root, "r")
+		l = layout{
+			env: []string{
+				"HOME=" + home,
+				"XDG_CONFIG_HOME=" + cfgHome,
+				"XDG_STATE_HOME=" + stateHome,
+				"XDG_RUNTIME_DIR=" + runtimeDir,
+			},
+			config: filepath.Join(cfgHome, "keyhole", "config.toml"),
+			state:  stateHome,
+			sock:   filepath.Join(runtimeDir, "keyhole", "control.sock"),
+		}
+		if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{home, filepath.Dir(l.config), l.state} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(l.sock) >= 104 {
+		t.Fatalf("control socket path too long for sun_path (%d bytes): %s", len(l.sock), l.sock)
+	}
+	return l
 }
 
 func freePort(t *testing.T) int {
@@ -118,24 +172,8 @@ func newRig(t *testing.T) *rig {
 	server := testutil.BuildTestServer(t)
 
 	// Short root: the control socket path must fit sun_path.
-	root, err := os.MkdirTemp("", "kh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	home := filepath.Join(root, "home")
-	cfgHome := filepath.Join(root, "c")
-	stateHome := filepath.Join(root, "s")
-	runtimeDir := filepath.Join(root, "r")
-	for _, d := range []string{home, cfgHome, stateHome, runtimeDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfgDir := filepath.Join(cfgHome, "keyhole")
-	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	root := testutil.ShortTempDir(t, "kh")
+	l := newLayout(t, root)
 	config := fmt.Sprintf(`listen = "127.0.0.1:%d"
 
 [testing]
@@ -147,7 +185,7 @@ scheme = "keyring"
 [testing.fake_provider.values]
 t = %q
 `, freePort(t), fakeValue)
-	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(config), 0o600); err != nil {
+	if err := os.WriteFile(l.config, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,15 +200,9 @@ t = %q
 	}
 
 	// Minimal environment: no DISPLAY/WAYLAND_DISPLAY, no session bus.
-	env := []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + home,
-		"XDG_CONFIG_HOME=" + cfgHome,
-		"XDG_STATE_HOME=" + stateHome,
-		"XDG_RUNTIME_DIR=" + runtimeDir,
-	}
-	r := &rig{t: t, bin: bin, env: env, state: stateHome, project: project, logs: &syncBuf{}}
-	r.startDaemon(filepath.Join(runtimeDir, "keyhole", "control.sock"))
+	env := append([]string{"PATH=" + os.Getenv("PATH")}, l.env...)
+	r := &rig{t: t, bin: bin, env: env, state: l.state, config: l.config, project: project, logs: &syncBuf{}}
+	r.startDaemon(l.sock)
 	return r
 }
 
@@ -322,11 +354,11 @@ func callEchoEnv(t *testing.T, ep endpoint) string {
 	return b.String()
 }
 
-// grepTree fails if any file under dir contains needle.
-func grepTree(t *testing.T, dir, needle string) {
+// grepTree fails if any file under dir, other than skip, contains needle.
+func grepTree(t *testing.T, dir, needle string, skip ...string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
+		if err != nil || !d.Type().IsRegular() || slices.Contains(skip, p) {
 			return nil
 		}
 		if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte(needle)) {
@@ -341,7 +373,7 @@ func grepTree(t *testing.T, dir, needle string) {
 
 func (r *rig) finish() {
 	r.t.Helper()
-	grepTree(r.t, r.state, fakeValue)
+	grepTree(r.t, r.state, fakeValue, r.config) // on macOS the config shares the state dir
 	grepTree(r.t, r.project, fakeValue)
 	if strings.Contains(r.logs.String(), fakeValue) {
 		r.t.Error("secret found in daemon log")

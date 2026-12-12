@@ -75,11 +75,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	cfg.Listen = "127.0.0.1:0"
-	rt, err := os.MkdirTemp("", "khd") // short: unix socket path limit
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(rt) })
+	rt := testutil.ShortTempDir(t, "khd") // short: unix socket path limit
 	e := &env{
 		t:       t,
 		exe:     testutil.BuildTestServer(t),

@@ -16,6 +16,7 @@ import (
 
 	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/control"
+	"github.com/mahe-fi/keyhole/internal/testutil"
 )
 
 // fakeSvc records calls and returns scripted results.
@@ -68,12 +69,8 @@ func (f *fakeSvc) Prune() ([]string, error) { return []string{"gone-1"}, f.rec("
 
 func sockPath(t *testing.T) string {
 	t.Helper()
-	// Short path: unix socket paths are limited to ~104 bytes on darwin.
-	d, err := os.MkdirTemp("", "kh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	// Short path: unix socket paths are limited to 104 bytes on darwin.
+	d := testutil.ShortTempDir(t, "kh")
 	return filepath.Join(d, "run", "control.sock")
 }
 

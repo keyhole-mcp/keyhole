@@ -2,6 +2,7 @@
 package testutil
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +33,7 @@ func BuildTestServer(t testing.TB) string {
 			return
 		}
 		buildPath = filepath.Join(dir, "testserver")
-		cmd := exec.Command(goBinary(), "build", "-o", buildPath, "./internal/testserver")
+		cmd := exec.CommandContext(context.Background(), goBinary(), "build", "-o", buildPath, "./internal/testserver")
 		cmd.Dir = root
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = &buildError{err: err, out: string(out)}
@@ -52,11 +53,27 @@ type buildError struct {
 func (e *buildError) Error() string { return e.err.Error() + ": " + e.out }
 
 func goBinary() string {
-	p := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if _, err := os.Stat(p); err == nil {
+	if p, err := exec.LookPath("go"); err == nil {
 		return p
 	}
 	return "go"
+}
+
+// ShortTempDir returns a fresh directory, removed at cleanup, whose path is
+// short enough to hold a unix socket a few levels down: on macOS it is under
+// /tmp, because $TMPDIR there is long and sun_path holds only 104 bytes.
+func ShortTempDir(t testing.TB, prefix string) string {
+	t.Helper()
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp"
+	}
+	d, err := os.MkdirTemp(base, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
 }
 
 func moduleRoot() (string, error) {

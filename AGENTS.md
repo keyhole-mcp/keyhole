@@ -35,7 +35,7 @@ internal/harness/   harness emitter interface, registry, gitignore helper
 internal/harness/claudecode/  Claude Code .mcp.json emitter
 internal/harness/codex/  Codex .codex/config.toml emitter
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
-internal/testutil/  shared test helpers (BuildTestServer)
+internal/testutil/  shared test helpers (BuildTestServer, ShortTempDir)
 test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh, build-release.sh (release build + package)
