@@ -3,10 +3,13 @@ VERSION ?= dev
 GOLANGCI_LINT_VERSION := v2.16.0
 LDFLAGS := -X github.com/mahe-fi/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup build test test-integration lint fmt hooks-test release-snapshot
+.PHONY: setup vendor build test test-integration lint fmt hooks-test release-snapshot
 
 setup:
 	git config core.hooksPath .githooks
+
+vendor:
+	go mod tidy && go mod vendor
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/keyhole ./cmd/keyhole
@@ -21,7 +24,7 @@ lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
 fmt:
-	gofmt -w .
+	git ls-files -z '*.go' ':!vendor' | xargs -0 gofmt -w
 
 hooks-test:
 	sh scripts/test-hooks.sh

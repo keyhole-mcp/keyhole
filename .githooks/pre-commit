@@ -1,7 +1,7 @@
 #!/bin/sh
 # gofmt on staged Go files, then go vet and short tests.
 set -e
-files=$(git diff --cached --name-only --diff-filter=ACM -- '*.go')
+files=$(git diff --cached --name-only --diff-filter=ACM -- '*.go' ':!vendor')
 if [ -n "$files" ]; then
 	# shellcheck disable=SC2086
 	unformatted=$(gofmt -l $files)
