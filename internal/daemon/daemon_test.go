@@ -62,7 +62,8 @@ type env struct {
 	appr    *approval.Fake
 	client  *control.Client
 
-	realApprover bool // use the daemon's own approver instead of the Fake
+	realApprover bool              // use the daemon's own approver instead of the Fake
+	gui          approval.Approver // the dialog behind the daemon's own approver
 
 	cancel context.CancelFunc
 	done   chan error
@@ -103,6 +104,7 @@ func (e *env) start() {
 		}
 		e.done <- daemon.Run(ctx, e.cfg, e.dirs, daemon.Overrides{
 			Approver:  appr,
+			GUI:       e.gui,
 			Providers: []secrets.Provider{prov},
 			Now:       e.clk.Now,
 			Logger:    slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),

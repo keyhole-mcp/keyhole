@@ -7,17 +7,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/control"
 )
 
-// noGUI makes the real GUI approver report ErrNoGUI: no display and no
-// dialog tools on PATH, so no real dialog can appear.
+// noGUI runs the daemon's own approver with a dialog that reports ErrNoGUI,
+// so no real dialog can appear whatever the session provides.
 func noGUI(t *testing.T, e *env) {
-	t.Setenv("DISPLAY", "")
-	t.Setenv("WAYLAND_DISPLAY", "")
-	t.Setenv("PATH", t.TempDir())
+	t.Helper()
 	e.realApprover = true
+	e.gui = noDialog{}
 }
+
+type noDialog struct{}
+
+func (noDialog) Ask(context.Context, approval.Request) (bool, error) { return false, approval.ErrNoGUI }
 
 func TestHeadlessCLIQueue(t *testing.T) {
 	e := newEnv(t)

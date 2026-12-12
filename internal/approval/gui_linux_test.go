@@ -25,17 +25,17 @@ func TestPickLinuxDialog(t *testing.T) {
 			return "", errors.New("nf")
 		}
 	}
-	if _, _, err := pickLinuxDialog(env(nil), has("zenity")); !errors.Is(err, ErrNoGUI) {
+	if _, _, err := pickLinuxDialog(env(nil), has("zenity"), nil); !errors.Is(err, ErrNoGUI) {
 		t.Fatal("no display should be ErrNoGUI")
 	}
-	if _, _, err := pickLinuxDialog(env(map[string]string{"DISPLAY": ":0"}), has()); !errors.Is(err, ErrNoGUI) {
+	if _, _, err := pickLinuxDialog(env(map[string]string{"DISPLAY": ":0"}), has(), nil); !errors.Is(err, ErrNoGUI) {
 		t.Fatal("no tool should be ErrNoGUI")
 	}
-	n, _, err := pickLinuxDialog(env(map[string]string{"WAYLAND_DISPLAY": "w"}), has("kdialog", "zenity"))
+	n, _, err := pickLinuxDialog(env(map[string]string{"WAYLAND_DISPLAY": "w"}), has("kdialog", "zenity"), nil)
 	if err != nil || n != "zenity" {
 		t.Fatal(n, err)
 	}
-	n, _, err = pickLinuxDialog(env(map[string]string{"DISPLAY": ":0"}), has("kdialog"))
+	n, _, err = pickLinuxDialog(env(map[string]string{"DISPLAY": ":0"}), has("kdialog"), nil)
 	if err != nil || n != "kdialog" {
 		t.Fatal(n, err)
 	}
@@ -159,7 +159,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 	t.Run("live wayland with empty daemon env", func(t *testing.T) {
 		look, rec := fakeDialog(t, 0)
 		ok, err := askLinux(context.Background(), req, []string{"PATH=/bin:/usr/bin"},
-			liveEnv(map[string]string{"WAYLAND_DISPLAY": "wayland-1"}, nil), look)
+			liveEnv(map[string]string{"WAYLAND_DISPLAY": "wayland-1"}, nil), look, nil)
 		if err != nil || !ok {
 			t.Fatal(ok, err)
 		}
@@ -173,7 +173,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 		look, rec := fakeDialog(t, 0)
 		base := []string{"PATH=/bin:/usr/bin", "DISPLAY=:0", "XAUTHORITY=/stale", "KEEP=1"}
 		if _, err := askLinux(context.Background(), req, base,
-			liveEnv(map[string]string{"DISPLAY": ":5", "XAUTHORITY": "/fresh"}, nil), look); err != nil {
+			liveEnv(map[string]string{"DISPLAY": ":5", "XAUTHORITY": "/fresh"}, nil), look, nil); err != nil {
 			t.Fatal(err)
 		}
 		got := readRecordedEnv(t, rec)
@@ -190,7 +190,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 				"WAYLAND_DISPLAY":          "/run/user/1000/wayland-1", // absolute: allowed by the protocol
 				"XDG_RUNTIME_DIR":          "/tmp/evil",
 				"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/evil/bus",
-			}, nil), look); err != nil {
+			}, nil), look, nil); err != nil {
 			t.Fatal(err)
 		}
 		got := readRecordedEnv(t, rec)
@@ -203,7 +203,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 	t.Run("systemctl failure falls back to daemon env", func(t *testing.T) {
 		look, rec := fakeDialog(t, 1)
 		ok, err := askLinux(context.Background(), req, []string{"PATH=/bin:/usr/bin", "DISPLAY=:0"},
-			liveEnv(nil, errors.New("systemctl: not found")), look)
+			liveEnv(nil, errors.New("systemctl: not found")), look, nil)
 		if err != nil || ok {
 			t.Fatal("exit 1 should be a deny", ok, err)
 		}
@@ -215,7 +215,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 	t.Run("neither has a display", func(t *testing.T) {
 		look, rec := fakeDialog(t, 0)
 		_, err := askLinux(context.Background(), req, []string{"PATH=/bin"},
-			liveEnv(map[string]string{"XDG_RUNTIME_DIR": "/run/user/1"}, nil), look)
+			liveEnv(map[string]string{"XDG_RUNTIME_DIR": "/run/user/1"}, nil), look, nil)
 		if !errors.Is(err, ErrNoGUI) {
 			t.Fatalf("err = %v, want ErrNoGUI", err)
 		}
@@ -227,7 +227,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 	t.Run("live empty value does not hide daemon value", func(t *testing.T) {
 		look, rec := fakeDialog(t, 0)
 		if _, err := askLinux(context.Background(), req, []string{"PATH=/bin", "DISPLAY=:0"},
-			liveEnv(map[string]string{}, nil), look); err != nil {
+			liveEnv(map[string]string{}, nil), look, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := readRecordedEnv(t, rec); got["DISPLAY"] != ":0" {
@@ -244,7 +244,7 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 			}
 			return map[string]string{"DISPLAY": ":1"}, nil
 		}
-		if _, err := askLinux(context.Background(), req, []string{"PATH=/bin"}, live, look); err != nil {
+		if _, err := askLinux(context.Background(), req, []string{"PATH=/bin"}, live, look, nil); err != nil {
 			t.Fatal(err)
 		}
 	})

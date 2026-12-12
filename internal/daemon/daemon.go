@@ -36,6 +36,7 @@ const pruneInterval = time.Hour
 // ones.
 type Overrides struct {
 	Approver  approval.Approver
+	GUI       approval.Approver // the dialog the default Approver shows
 	Providers []secrets.Provider
 	Now       func() time.Time
 	Logger    *slog.Logger
@@ -92,7 +93,11 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 	}
 	approver := deps.Approver
 	if approver == nil {
-		approver = guiApprover{cli: d.queue}
+		gui := deps.GUI
+		if gui == nil {
+			gui = approval.GUI{}
+		}
+		approver = guiApprover{gui: gui, cli: d.queue}
 	}
 	d.gate = approval.NewGate(approver, cfg.Approval, time.Duration(cfg.Timeouts.Approval))
 	d.mgr = backend.NewManager(backend.Deps{Resolver: d.resolver, Gate: d.gate, Env: cfg.Env, Now: d.now},
@@ -177,10 +182,13 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 
 // guiApprover shows the native dialog; without a GUI it hands the request to
 // the CLI queue when one is configured.
-type guiApprover struct{ cli *approval.CLIQueue }
+type guiApprover struct {
+	gui approval.Approver
+	cli *approval.CLIQueue
+}
 
 func (a guiApprover) Ask(ctx context.Context, r approval.Request) (bool, error) {
-	ok, err := approval.GUI{}.Ask(ctx, r)
+	ok, err := a.gui.Ask(ctx, r)
 	if errors.Is(err, approval.ErrNoGUI) && a.cli != nil {
 		return a.cli.Ask(ctx, r)
 	}

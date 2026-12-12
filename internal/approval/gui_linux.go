@@ -5,6 +5,7 @@ package approval
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -22,14 +23,15 @@ var liveKeys = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"}
 const liveEnvTimeout = 2 * time.Second
 
 func (GUI) Ask(ctx context.Context, r Request) (bool, error) {
-	return askLinux(ctx, r, os.Environ(), systemdSessionEnv, exec.LookPath)
+	l := defaultSysLookup()
+	return askLinux(ctx, r, os.Environ(), systemdSessionEnv(l.find), l.find, l.dirs)
 }
 
-// askLinux shows the dialog with the daemon environment base, overridden by
+// askLinux shows the dialog found by lookPath (which searches dirs) with the daemon environment base, overridden by
 // the live display values from live (liveKeys only). The systemd user service often starts
 // before the desktop exports its display variables, so the daemon's own
 // environment may be stale or empty; live failing falls back to base.
-func askLinux(ctx context.Context, r Request, base []string, live func(context.Context) (map[string]string, error), lookPath func(string) (string, error)) (bool, error) {
+func askLinux(ctx context.Context, r Request, base []string, live func(context.Context) (map[string]string, error), lookPath func(string) (string, error), dirs []string) (bool, error) {
 	lctx, cancel := context.WithTimeout(ctx, liveEnvTimeout)
 	m, err := live(lctx)
 	cancel()
@@ -37,7 +39,7 @@ func askLinux(ctx context.Context, r Request, base []string, live func(context.C
 		m = nil
 	}
 	env := mergeSessionEnv(base, m)
-	tool, path, err := pickLinuxDialog(envLookup(env), lookPath)
+	tool, path, err := pickLinuxDialog(envLookup(env), lookPath, dirs)
 	if err != nil {
 		return false, err
 	}
@@ -49,13 +51,19 @@ func askLinux(ctx context.Context, r Request, base []string, live func(context.C
 }
 
 // systemdSessionEnv reads the display variables from the systemd user
-// manager's current environment.
-func systemdSessionEnv(ctx context.Context) (map[string]string, error) {
-	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show-environment").Output()
-	if err != nil {
-		return nil, err
+// manager's current environment, running the systemctl that find returns.
+func systemdSessionEnv(find func(string) (string, error)) func(context.Context) (map[string]string, error) {
+	return func(ctx context.Context) (map[string]string, error) {
+		systemctl, err := find("systemctl")
+		if err != nil {
+			return nil, err
+		}
+		out, err := exec.CommandContext(ctx, systemctl, "--user", "show-environment").Output()
+		if err != nil {
+			return nil, err
+		}
+		return parseShowEnvironment(out), nil
 	}
-	return parseShowEnvironment(out), nil
 }
 
 // parseShowEnvironment extracts liveKeys from `systemctl --user
@@ -118,8 +126,9 @@ func envLookup(env []string) func(string) string {
 	}
 }
 
-// pickLinuxDialog finds a usable dialog tool or returns ErrNoGUI.
-func pickLinuxDialog(getenv func(string) string, lookPath func(string) (string, error)) (string, string, error) {
+// pickLinuxDialog finds a usable dialog tool with lookPath or returns
+// ErrNoGUI; dirs are the directories lookPath searches, named in the error.
+func pickLinuxDialog(getenv func(string) string, lookPath func(string) (string, error), dirs []string) (string, string, error) {
 	if getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" {
 		return "", "", ErrNoGUI
 	}
@@ -128,7 +137,7 @@ func pickLinuxDialog(getenv func(string) string, lookPath func(string) (string, 
 			return t, p, nil
 		}
 	}
-	return "", "", ErrNoGUI
+	return "", "", fmt.Errorf("%w: no root-owned zenity or kdialog in %s", ErrNoGUI, strings.Join(dirs, ", "))
 }
 
 // runDialog runs a dialog command with env; exit codes in denyCodes mean

@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// GUI shows a native dialog (osascript on macOS, zenity or kdialog on Linux).
+// GUI shows a native dialog: /usr/bin/osascript on macOS; on Linux zenity or
+// kdialog, found only in root-owned system directories.
 type GUI struct{}
 
 // zenityArgs: no markup, Cancel focused by default, text as one argv element.
