@@ -237,3 +237,19 @@ func TestErrorPathDoesNotLeakOrCacheValue(t *testing.T) {
 		t.Fatalf("error result was cached: calls=%d", p.calls)
 	}
 }
+
+type flushProvider struct {
+	Fake
+	flushed int
+}
+
+func (p *flushProvider) Flush() { p.flushed++ }
+
+func TestFlushReachesProviders(t *testing.T) {
+	p := &flushProvider{Fake: Fake{SchemeName: "keyring"}}
+	r := NewResolver([]Provider{p}, time.Minute, nil)
+	r.Flush()
+	if p.flushed != 1 {
+		t.Fatalf("provider flushed %d times, want 1", p.flushed)
+	}
+}

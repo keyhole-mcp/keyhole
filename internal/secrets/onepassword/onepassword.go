@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/1password/onepassword-sdk-go"
 
@@ -34,7 +35,10 @@ type opAPI interface {
 type clientFunc func(ctx context.Context, cfg config.OnePasswordConfig, token string) (opAPI, error)
 
 // lazy creates the client on first use. A failed creation is not cached, so
-// the next call retries (for example after the user unlocks 1Password). A
+// the next call retries (for example after the user unlocks 1Password),
+// except when the user denied 1Password's authorization prompt: that answer
+// is remembered for denialCooldown (or until forgetDenial), so that every
+// request does not prompt again. A
 // client whose call fails with a connection-type error is dropped and the
 // call retried once with a new client, so a restarted or relocked desktop
 // app does not leave a broken client cached.
@@ -42,13 +46,27 @@ type lazy struct {
 	cfg config.OnePasswordConfig
 	mk  clientFunc
 
-	mu  sync.Mutex
-	api opAPI
-	gen uint64 // incremented for every created client
+	now func() time.Time
+
+	mu          sync.Mutex
+	api         opAPI
+	gen         uint64 // incremented for every created client
+	denied      error  // the wrapped denial returned until deniedUntil
+	deniedUntil time.Time
 }
 
+// denialCooldown is how long a denied authorization is remembered.
+const denialCooldown = 60 * time.Second
+
 func newLazy(cfg config.OnePasswordConfig, mk clientFunc) *lazy {
-	return &lazy{cfg: cfg, mk: mk}
+	return &lazy{cfg: cfg, mk: mk, now: time.Now}
+}
+
+// forgetDenial lets the next call create a client (and so prompt) again.
+func (l *lazy) forgetDenial() {
+	l.mu.Lock()
+	l.denied, l.deniedUntil = nil, time.Time{}
+	l.mu.Unlock()
 }
 
 func (l *lazy) get(ctx context.Context) (opAPI, error) {
@@ -63,6 +81,12 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 	if l.api != nil {
 		return l.api, l.gen, nil
 	}
+	if l.denied != nil {
+		if l.now().Before(l.deniedUntil) {
+			return nil, 0, l.denied
+		}
+		l.denied = nil
+	}
 	var token string
 	if l.cfg.Auth == "service-account" {
 		t, err := TokenLookup(ctx, l.cfg.ServiceAccountTokenKeyringAccount)
@@ -73,6 +97,12 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 	}
 	api, err := l.mk(ctx, l.cfg, token)
 	if err != nil {
+		if userDenial(err) {
+			l.deniedUntil = l.now().Add(denialCooldown)
+			l.denied = fmt.Errorf("1Password authorization was denied; keyhole asks again after %s (or after keyhole status --flush-secrets): %w",
+				l.deniedUntil.Format(time.TimeOnly), err)
+			return nil, 0, l.denied
+		}
 		return nil, 0, fmt.Errorf("1password: create client: %w", err)
 	}
 	l.gen++
@@ -140,10 +170,8 @@ func permanentError(err error) bool {
 	}
 	// The user answered 1Password's own authorization prompt: retrying would
 	// prompt again at once.
-	for _, m := range userDenialMarkers {
-		if strings.Contains(msg, m) {
-			return true
-		}
+	if userDenial(err) {
+		return true
 	}
 	for _, m := range transientMarkers {
 		if strings.Contains(msg, m) {
@@ -151,6 +179,21 @@ func permanentError(err error) bool {
 		}
 	}
 	for _, m := range permanentMarkers {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// userDenial reports whether err is the user's answer to 1Password's own
+// authorization prompt. A socket or file "permission denied" is not.
+func userDenial(err error) bool {
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "permission denied") {
+		return false
+	}
+	for _, m := range userDenialMarkers {
 		if strings.Contains(msg, m) {
 			return true
 		}
@@ -168,7 +211,15 @@ var (
 )
 
 type opProvider struct {
-	do func(context.Context, func(opAPI) error) error
+	do    func(context.Context, func(opAPI) error) error
+	flush func()
+}
+
+// Flush forgets a remembered authorization denial.
+func (p *opProvider) Flush() {
+	if p.flush != nil {
+		p.flush()
+	}
 }
 
 func (p *opProvider) Scheme() string { return "op" }
@@ -187,7 +238,15 @@ func (p *opProvider) Resolve(ctx context.Context, ref string) (secrets.Value, er
 }
 
 type envProvider struct {
-	do func(context.Context, func(opAPI) error) error
+	do    func(context.Context, func(opAPI) error) error
+	flush func()
+}
+
+// Flush forgets a remembered authorization denial.
+func (p *envProvider) Flush() {
+	if p.flush != nil {
+		p.flush()
+	}
 }
 
 func (p *envProvider) Scheme() string { return "op-env" }
@@ -248,14 +307,16 @@ func opFactory(cfg config.Config) (secrets.Provider, error) {
 	if !cfg.Providers.OnePassword.Enabled {
 		return nil, nil
 	}
-	return &opProvider{do: sharedLazy(cfg.Providers.OnePassword).do}, nil
+	l := sharedLazy(cfg.Providers.OnePassword)
+	return &opProvider{do: l.do, flush: l.forgetDenial}, nil
 }
 
 func envFactory(cfg config.Config) (secrets.Provider, error) {
 	if !cfg.Providers.OnePassword.Enabled {
 		return nil, nil
 	}
-	return &envProvider{do: sharedLazy(cfg.Providers.OnePassword).do}, nil
+	l := sharedLazy(cfg.Providers.OnePassword)
+	return &envProvider{do: l.do, flush: l.forgetDenial}, nil
 }
 
 func init() {

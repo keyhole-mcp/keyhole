@@ -50,11 +50,17 @@ func (r *Resolver) Schemes() []string {
 	return out
 }
 
-// Flush drops all cached values.
+// Flush drops all cached values and calls Flush on every provider that
+// implements Flusher.
 func (r *Resolver) Flush() {
 	r.mu.Lock()
 	clear(r.cache)
 	r.mu.Unlock()
+	for _, p := range r.providers {
+		if f, ok := p.(Flusher); ok {
+			f.Flush()
+		}
+	}
 }
 
 func (r *Resolver) lookup(key string) (entry, bool) {

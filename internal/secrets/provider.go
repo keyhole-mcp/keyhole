@@ -25,6 +25,12 @@ type SetProvider interface {
 	ResolveSet(ctx context.Context, ref string) (map[string]Value, error)
 }
 
+// Flusher is implemented by providers that keep state Resolver.Flush should
+// drop (for example a remembered authorization denial).
+type Flusher interface {
+	Flush()
+}
+
 // Factory builds a provider from config. It returns (nil, nil) when the
 // provider is disabled by cfg.
 type Factory func(cfg config.Config) (Provider, error)

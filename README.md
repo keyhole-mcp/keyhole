@@ -122,9 +122,9 @@ service_account_token_keyring_account = "op-service-account"
 
 Check a reference without starting a server: `keyhole secret test '${op://Private/GitHub/token}'`.
 
-1Password asks to authorize the keyhole daemon process for the account. That authorization ends after 10 minutes of inactivity or when 1Password locks, and a restarted daemon is a new process that asks again. keyhole caches resolved values in memory for `timeouts.secret_cache` (default `5m`), so repeat lookups within that time do not contact 1Password.
+1Password asks to authorize the keyhole daemon process for the account. The prompt names the app that started the process: your terminal when you run `keyhole daemon` from one, the keyhole service when it runs as an installed service. That authorization ends after 10 minutes of inactivity or when 1Password locks, and a restarted daemon is a new process that asks again. keyhole caches resolved values in memory for `timeouts.secret_cache` (default `5m`), so repeat lookups within that time do not contact 1Password.
 
-If the 1Password app is not running, locked, or restarted, only the servers that need a 1Password reference fail, with an error naming the reference. The next connection tries again with a new 1Password client; the daemon needs no restart. If you deny 1Password's own authorization prompt, keyhole does not ask again within that request; the next connection asks again.
+If the 1Password app is not running, locked, or restarted, only the servers that need a 1Password reference fail, with an error naming the reference. The next connection tries again with a new 1Password client; the daemon needs no restart. If you deny 1Password's own authorization prompt, keyhole stops asking for 60 seconds: within that time every lookup fails at once with "1Password authorization was denied; keyhole asks again after <time>". The first lookup after that asks again, and so does the next one after `keyhole status --flush-secrets`.
 
 ## keyhole.json
 
@@ -196,7 +196,7 @@ keyhole service install|uninstall|status
 
 `apply` validates `keyhole.json`, registers it with the daemon, asks for approval, adds the harness file to `.gitignore` and then writes it (if `.gitignore` cannot be updated, nothing is written). It prints one line per server (`✓ name url`, `✗ name denied`, `✗ name error: ...`). A stdio server whose command the daemon cannot find with its own `PATH`, or whose executable it cannot read, reports `error`, with or without secret references. Exit code: 0 all servers ready, 2 some denied or failed, 1 hard error. Warnings (for example a harness file tracked by git) go to stderr and do not change the exit code. `apply` is idempotent; run it whenever `keyhole.json` changes. It merges into an existing harness file and keeps unrelated entries; an entry with a name that keyhole did not write is refused unless you pass `--force`.
 
-`remove` drops the project's profile and cleans its entries from the harness file first; if the file is gone it warns with the entry names (use `--out` when `apply` used it). `status` shows profiles, running backends, providers and pending approvals; `--flush-secrets` drops the cached secrets first. `prune` removes profiles whose project directory is gone or that were unused for `prune_after`; the daemon also prunes at start and hourly.
+`remove` drops the project's profile and cleans its entries from the harness file first; if the file is gone it warns with the entry names (use `--out` when `apply` used it). `status` shows profiles, running backends, providers and pending approvals; `--flush-secrets` first drops the cached secrets and a remembered 1Password denial. `prune` removes profiles whose project directory is gone or that were unused for `prune_after`; the daemon also prunes at start and hourly.
 
 A profile is identified as `<project basename>-<8 hex of the sha256 of its real path>`, so moving a project creates a new profile. Endpoints live at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` and need `Authorization: Bearer <token>`. URLs and tokens survive daemon restarts, so emitted files stay valid. Backends start on the first request and stop after `backend_idle`; a crashed backend restarts on the next request with backoff.
 
@@ -248,7 +248,7 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 - A server is `denied` after repeated denials: run `keyhole approvals revoke <server>` in the project to reset its denial counters, then `keyhole apply` to ask again.
 - A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
 - `apply` reports `error: server "x": command "y" not found`, or a backend is not found after a `PATH` change: the daemon resolves commands with the `PATH` captured at `keyhole service install`, not your shell's. Run `keyhole service install` again, or use an absolute `command`.
-- 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`. After the app restarts or relocks, the next connection retries on its own.
+- 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`. After the app restarts or relocks, the next connection retries on its own. After you denied the prompt by mistake, run `keyhole status --flush-secrets` to be asked again at once.
 
 ## Development
 
