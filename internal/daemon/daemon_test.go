@@ -583,3 +583,38 @@ func TestSymlinkedProjectCanonical(t *testing.T) {
 		t.Fatalf("call: %q %v", got, err)
 	}
 }
+
+// A profile id is a short hash of the project dir; a colliding project must
+// not take over another project's stored profile.
+func TestApplyRefusesProfileOfAnotherProjectDir(t *testing.T) {
+	e := newEnv(t)
+	id, err := profile.ID(e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := profile.Open(filepath.Join(e.dirs.State, "profiles.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := profile.Profile{ID: id, ProjectDir: other, Token: profile.NewToken(), Harness: "claude", Spec: e.spec(nil), Updated: time.Now()}
+	if err := st.Put(stored); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	_, err = e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: secretSpec(e)})
+	var ce *control.Error
+	if !errors.As(err, &ce) || ce.Code != http.StatusConflict || !strings.Contains(ce.Error(), other) {
+		t.Fatalf("want 409 naming the other project, got %v", err)
+	}
+	ps, err := e.client.List()
+	if err != nil || len(ps) != 1 || ps[0].ProjectDir != other {
+		t.Fatalf("stored profile changed: %+v %v", ps, err)
+	}
+	if n := len(e.appr.AskedList()); n != 0 {
+		t.Fatalf("approval asked %d times for a refused apply", n)
+	}
+}

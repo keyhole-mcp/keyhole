@@ -1,6 +1,10 @@
 package profile
 
 import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -331,5 +335,35 @@ func TestDiffNilServers(t *testing.T) {
 	a, r, c = Diff(spec.File{MCPServers: map[string]spec.Server{"x": {}}}, spec.File{})
 	if a != nil || !reflect.DeepEqual(r, []string{"x"}) || c != nil {
 		t.Fatalf("%v %v %v", a, r, c)
+	}
+}
+
+func TestPrunableKeepsDirOnStatErrorOtherThanNotExist(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	parent := filepath.Join(t.TempDir(), "locked")
+	dir := filepath.Join(parent, "project")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	if _, err := os.Stat(dir); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("setup: want a permission error, got %v", err)
+	}
+	now := time.Now()
+	if Prunable(Profile{ID: "p-1", ProjectDir: dir, LastUsed: now}, now, time.Hour) {
+		t.Fatal("unreadable dir must not be pruned")
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "p-1") {
+		t.Fatalf("want a warning naming the profile, got %q", logs.String())
 	}
 }

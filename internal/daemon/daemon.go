@@ -299,7 +299,13 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	unlock := d.lock(id)
 	defer unlock()
 
-	old, _ := d.store.Get(id)
+	old, exists := d.store.Get(id)
+	if exists && old.ProjectDir != dir {
+		// Profile ids are a short hash: never let a colliding project take
+		// over another project's profile, token and approvals.
+		return control.ApplyResponse{}, control.Errorf(http.StatusConflict,
+			"profile id %q already belongs to project %s; remove that profile first (keyhole remove in %s)", id, old.ProjectDir, old.ProjectDir)
+	}
 	added, removed, changed := profile.Diff(old.Spec, req.Spec)
 	status := map[string]control.ServerStatus{}
 	// Every server with references goes through the gate: a remembered

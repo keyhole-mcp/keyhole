@@ -7,7 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -91,10 +94,16 @@ func Diff(old, new spec.File) (added, removed, changed []string) {
 
 // Prunable reports whether the project dir is gone or the profile is unused
 // for longer than maxAge. A zero LastUsed falls back to Updated; if both are
-// zero only a missing dir makes the profile prunable.
+// zero only a missing dir makes the profile prunable. Only fs.ErrNotExist
+// counts as gone: any other stat error (unmounted volume, permissions) keeps
+// the profile and logs a warning.
 func Prunable(p Profile, now time.Time, maxAge time.Duration) bool {
 	if _, err := os.Stat(p.ProjectDir); err != nil {
-		return true
+		if errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		slog.Warn("cannot check project dir; keeping profile", "profile", p.ID, "err", err)
+		return false
 	}
 	last := p.LastUsed
 	if last.IsZero() {
