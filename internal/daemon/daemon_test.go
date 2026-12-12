@@ -257,6 +257,43 @@ func TestApplyDeniedStillGetsURL(t *testing.T) {
 	}
 }
 
+func TestApplyNoRefsStdioAsksAndDenies(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	e.appr.SetAnswer(false)
+	st := e.apply(e.spec(nil)).Servers["srv"]
+	if st.Status != control.StatusDenied {
+		t.Fatalf("status: %+v", st)
+	}
+	if n := len(e.appr.AskedList()); n != 1 {
+		t.Fatalf("asked %d", n)
+	}
+	if _, err := callEnv(t, st, "PATH"); err == nil {
+		t.Fatal("denied server must not spawn")
+	}
+	before := len(e.appr.AskedList()) // the connection attempt asks again
+	e.appr.SetAnswer(true)
+	if st := e.apply(e.spec(map[string]string{"X": "1"})).Servers["srv"]; st.Status != control.StatusReady {
+		t.Fatalf("approved: %+v", st)
+	}
+	if n := len(e.appr.AskedList()); n != before+1 {
+		t.Fatalf("asked %d, want %d", n, before+1)
+	}
+}
+
+func TestApplyNoRefsHTTPNotAsked(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	e.appr.SetAnswer(false)
+	f := spec.File{MCPServers: map[string]spec.Server{"web": {URL: "http://127.0.0.1:9/mcp"}}}
+	if st := e.apply(f).Servers["web"]; st.Status != control.StatusReady {
+		t.Fatalf("status: %+v", st)
+	}
+	if n := len(e.appr.AskedList()); n != 0 {
+		t.Fatalf("asked %d", n)
+	}
+}
+
 func rawDo(t *testing.T, sock, method, path, body string) (int, string) {
 	t.Helper()
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{

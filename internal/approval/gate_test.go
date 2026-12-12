@@ -169,15 +169,65 @@ func TestConcurrentChecksOneDialog(t *testing.T) {
 	}
 }
 
-func TestNoRefsNoPrompt(t *testing.T) {
-	f := &Fake{Answer: false}
+func TestNoRefsStdioStillAsks(t *testing.T) {
+	f := &Fake{Answer: true}
 	g := NewGate(f, cfg3, time.Second)
 	r := mustReq(t, spec.Server{Command: writeExe(t, "a")})
 	if err := g.Check(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
+	if len(f.AskedList()) != 1 {
+		t.Fatal("not asked")
+	}
+	if err := g.Check(context.Background(), r); err != nil || len(f.AskedList()) != 1 {
+		t.Fatalf("not remembered: %v", err)
+	}
+}
+
+func TestNoRefsStdioDenied(t *testing.T) {
+	g := NewGate(&Fake{Answer: false}, cfg3, time.Second)
+	r := mustReq(t, spec.Server{Command: writeExe(t, "a")})
+	if err := g.Check(context.Background(), r); !errors.Is(err, ErrDenied) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestNoRefsStdioBinaryChangeReasks(t *testing.T) {
+	f := &Fake{Answer: true}
+	g := NewGate(f, cfg3, time.Second)
+	exe := writeExe(t, "a")
+	_ = g.Check(context.Background(), mustReq(t, spec.Server{Command: exe}))
+	if err := os.WriteFile(exe, []byte("b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Check(context.Background(), mustReq(t, spec.Server{Command: exe}))
+	if n := len(f.AskedList()); n != 2 {
+		t.Fatalf("asked %d", n)
+	}
+}
+
+func TestNoRefsHTTPNoPrompt(t *testing.T) {
+	f := &Fake{Answer: false}
+	g := NewGate(f, cfg3, time.Second)
+	r := mustReq(t, spec.Server{URL: "https://example.com/mcp"})
+	if err := g.Check(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
 	if len(f.AskedList()) != 0 {
 		t.Fatal("asked")
+	}
+}
+
+func TestDialogNoRefs(t *testing.T) {
+	txt := mustReq(t, spec.Server{Command: writeExe(t, "a"), Args: []string{"--y"}}).DialogText()
+	if !strings.Contains(txt, "no secret references") || strings.Contains(txt, "secrets:") {
+		t.Fatalf("dialog: %s", txt)
+	}
+	if !strings.Contains(txt, "command:") || !strings.Contains(txt, "executable:") {
+		t.Fatalf("dialog: %s", txt)
+	}
+	if !strings.Contains(txt, "to run server") || strings.Contains(txt, "with secrets?") {
+		t.Fatalf("title: %s", txt)
 	}
 }
 

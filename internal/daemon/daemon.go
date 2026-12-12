@@ -308,15 +308,16 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 	added, removed, changed := profile.Diff(old.Spec, req.Spec)
 	status := map[string]control.ServerStatus{}
-	// Every server with references goes through the gate: a remembered
-	// approval passes silently, anything else asks (or reports the denial).
+	// Every local server and every server with references goes through the
+	// gate: a remembered approval passes silently, anything else asks (or
+	// reports the denial). Remote servers without references skip it.
 	for _, name := range sortedNames(req.Spec) {
 		s := req.Spec.MCPServers[name]
-		if len(s.Refs()) == 0 {
+		r, err := approval.NewRequest(id, dir, name, s)
+		if err == nil && !r.NeedsApproval() {
 			continue
 		}
 		st := control.ServerStatus{Status: control.StatusReady}
-		r, err := approval.NewRequest(id, dir, name, s)
 		if err == nil {
 			err = d.gate.Check(ctx, r)
 		}

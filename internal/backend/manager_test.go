@@ -224,6 +224,28 @@ func TestApprovalDeniedNoResolve(t *testing.T) {
 	}
 }
 
+func TestNoRefsStdioNeedsApproval(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d := e.def("p1", "s", false)
+	d.Spec.Env = nil
+	e.appr.SetAnswer(false)
+	_, err := e.m.Acquire(context.Background(), d, backend.Listener{})
+	if !errors.Is(err, approval.ErrDenied) {
+		t.Fatalf("err %v", err)
+	}
+	if e.connects.Load() != 0 || len(e.m.Stats()) != 0 {
+		t.Fatalf("spawned: connects=%d", e.connects.Load())
+	}
+	e.appr.SetAnswer(true)
+	if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	e.m.Release(d.Key)
+	if n := len(e.appr.AskedList()); n != 2 {
+		t.Fatalf("asked %d", n)
+	}
+}
+
 func TestIdleStop(t *testing.T) {
 	e := newEnv(t, 10*time.Minute)
 	b, err := e.m.Acquire(context.Background(), e.def("p1", "s", false), backend.Listener{})

@@ -47,7 +47,13 @@ type Request struct {
 	EnvFrom    []string
 	Refs       []string
 	Unpinnable bool
+	Stdio      bool // a local process; always needs approval
 }
+
+// NeedsApproval reports whether the request must pass the gate: every local
+// process, and any server that references secrets. Remote servers without
+// references have no process and no secrets.
+func (r Request) NeedsApproval() bool { return r.Stdio || len(r.Refs) > 0 }
 
 // NewRequest builds the approval request for a server spec, resolving and
 // hashing the executable for stdio servers.
@@ -65,6 +71,7 @@ func NewRequest(profile, projectDir, name string, s spec.Server) (Request, error
 		r.URL = s.URL
 		return r, nil
 	}
+	r.Stdio = true
 	r.Command = s.Command
 	r.Args = append([]string(nil), s.Args...)
 	r.Cwd = s.Cwd
@@ -168,7 +175,11 @@ func (d *dialog) bindings(title, prefix string, bs []Binding) {
 // the warning.
 func (r Request) DialogText() string {
 	var d dialog
-	d.b.WriteString("keyhole: allow project " + quote(d.clean(r.ProjectDir)) + " to run server " + quote(d.clean(r.Server)) + " with secrets?")
+	title := " with secrets"
+	if len(r.Refs) == 0 {
+		title = ""
+	}
+	d.b.WriteString("keyhole: allow project " + quote(d.clean(r.ProjectDir)) + " to run server " + quote(d.clean(r.Server)) + title + "?")
 	d.line("profile: " + d.clean(r.Profile))
 	if r.URL != "" {
 		d.line("url: " + d.clean(r.URL))
@@ -196,7 +207,11 @@ func (r Request) DialogText() string {
 		}
 		d.list("", items)
 	}
-	d.list("secrets:", r.Refs)
+	if len(r.Refs) == 0 {
+		d.line("no secret references")
+	} else {
+		d.list("secrets:", r.Refs)
+	}
 	danger := 0
 	for _, e := range r.Env {
 		if !dangerousEnv(e.Name) {

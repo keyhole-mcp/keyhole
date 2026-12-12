@@ -63,10 +63,11 @@ func NewGate(a Approver, cfg config.ApprovalConfig, timeout time.Duration) *Gate
 	}
 }
 
-// Check returns nil when the request is approved (now or earlier). Specs
-// without references need no approval.
+// Check returns nil when the request is approved (now or earlier). Only
+// remote servers without references need no approval; every local process
+// is asked, with or without references.
 func (g *Gate) Check(ctx context.Context, r Request) error {
-	if len(r.Refs) == 0 {
+	if !r.NeedsApproval() {
 		return nil
 	}
 	k := key{r.Profile, r.Server, r.SpecHash, r.ExecSHA256}
