@@ -1,0 +1,7 @@
+bin/
+dist/
+.superpowers/
+*.test
+*.out
+.env
+.env.*

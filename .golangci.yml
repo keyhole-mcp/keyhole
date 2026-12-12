@@ -1,0 +1,13 @@
+version: "2"
+run:
+  build-tags: []
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - misspell
+    - bodyclose
+    - noctx
+formatters:
+  enable:
+    - gofmt

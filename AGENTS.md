@@ -1,0 +1,82 @@
+# AGENTS.md
+
+## Project overview
+
+keyhole is a Go MCP proxy daemon with a client CLI in the same binary. It resolves `${scheme:ref}` secret references from password managers (1Password, OS keyring) after a GUI approval, runs or proxies MCP servers, and exposes per-project profiles as local Streamable HTTP endpoints.
+Module: `github.com/mahe-fi/keyhole`. Platforms: linux and darwin (amd64, arm64) only.
+Design rationale lives in [documentation/adr/](documentation/adr/README.md); current architecture in [documentation/architecture.md](documentation/architecture.md).
+
+## Setup
+
+Run `make setup` first. It enables the git hooks in `.githooks/`. Requires Go (see `go.mod`).
+
+## Layout
+
+```
+cmd/keyhole/        cobra root command; one file per subcommand
+internal/           paths config control profile subst approval secrets backend proxy harness service version
+documentation/      architecture.md and adr/
+scripts/            test-hooks.sh
+.githooks/          commit-msg, pre-commit (POSIX sh)
+.github/workflows/  ci.yml, release.yml
+```
+
+## Make targets
+
+- `make setup`: enable git hooks.
+- `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
+- `make test`: `go test -race ./...`.
+- `make test-integration`: tests with build tag `integration`.
+- `make lint`: golangci-lint.
+- `make fmt`: gofmt the tree.
+- `make hooks-test`: test the commit-msg hook.
+
+## Testing rules
+
+- TDD: write the failing test first, watch it fail, then implement.
+- `go test -short ./...` runs in pre-commit and must stay under about 20 s.
+- Build tag `integration`: slower tests that spawn processes or sockets; run in CI.
+- Build tag `manual`: tests needing a real 1Password account, keyring or GUI; never run in CI.
+- OS-specific code uses `//go:build linux` / `//go:build darwin`; other platforms get stubs returning `errors.ErrUnsupported`.
+
+## Secret-handling rules
+
+- Secrets are never written to disk and never logged.
+- Every value leaving a provider is a `secrets.Value`; its `String()`, `GoString()`, `Format` and `LogValue()` print `[REDACTED]`. Only `Value.Reveal()` returns plaintext.
+- Plaintext appears only in child env assembly, the HTTP header injection RoundTripper, and the provider's own code.
+- Never put secret values in errors, test output or fixtures.
+
+## How to add a secret provider
+
+1. Create `internal/secrets/<name>/` implementing the provider interface from `internal/secrets`; return `secrets.Value`, never `string`.
+2. Register its reference scheme (`<name>` in `${<name>:ref}`) with the substitution registry.
+3. Add unit tests (fake backend) plus a `manual`-tagged test for the real service.
+4. Update `documentation/architecture.md` and `README.md`; add an ADR if the choice is significant.
+
+## How to add a harness emitter
+
+1. Create `internal/harness/<name>/` implementing the `Emitter` interface from `internal/harness`.
+2. The emitted file contains only localhost URLs and the endpoint token, never secrets; the client gitignores it.
+3. Register it, add golden-file tests, and add a `--harness` value in `cmd/keyhole`.
+4. Update `documentation/architecture.md` and `README.md`.
+
+## Commit rules
+
+- Conventional Commits only: `<type>(<scope>)!: <description>` with types feat, fix, perf, refactor, docs, test, build, ci, chore, revert, style. The `commit-msg` hook enforces it.
+- Never use `--no-verify`; never bypass hooks.
+- Never hand-edit versions, tags or a changelog. semantic-release creates them from commit messages.
+
+## Documentation maintenance
+
+- `README.md` and `documentation/architecture.md` describe the current state only. No history, no account of the decision process, no alternatives. Rewrite them in place.
+- The decision trail lives only in ADRs and version history (commits, tags, release notes).
+- Changes to architecture, control API, config schema, reference syntax or secret flow update `architecture.md` in the same commit.
+- Significant or hard-to-reverse decisions add an ADR (Status/Context/Decision/Consequences, at most one page). ADRs are never rewritten, only superseded (`Superseded by NNNN`); `documentation/adr/README.md` is the index.
+- User-visible changes update `README.md`. Dev-workflow changes update `AGENTS.md`.
+
+## Definition of done
+
+- Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet` and gofmt clean.
+- No secrets in code, logs or tests.
+- Docs updated per the rules above.
+- Final message lists which docs were touched, or says why none apply.

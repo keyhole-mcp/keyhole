@@ -1,0 +1,15 @@
+#!/bin/sh
+# gofmt on staged Go files, then go vet and short tests.
+set -e
+files=$(git diff --cached --name-only --diff-filter=ACM -- '*.go')
+if [ -n "$files" ]; then
+	# shellcheck disable=SC2086
+	unformatted=$(gofmt -l $files)
+	if [ -n "$unformatted" ]; then
+		echo "gofmt needed on:" >&2
+		echo "$unformatted" >&2
+		exit 1
+	fi
+fi
+go vet ./...
+go test -short ./...

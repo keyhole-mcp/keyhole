@@ -1,0 +1,25 @@
+VERSION ?= dev
+LDFLAGS := -X github.com/mahe-fi/keyhole/internal/version.Version=$(VERSION)
+
+.PHONY: setup build test test-integration lint fmt hooks-test
+
+setup:
+	git config core.hooksPath .githooks
+
+build:
+	go build -ldflags "$(LDFLAGS)" -o bin/keyhole ./cmd/keyhole
+
+test:
+	go test -race ./...
+
+test-integration:
+	go test -race -tags integration ./...
+
+lint:
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest run
+
+fmt:
+	gofmt -w .
+
+hooks-test:
+	sh scripts/test-hooks.sh
