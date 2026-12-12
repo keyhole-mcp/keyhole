@@ -2,8 +2,143 @@
 
 Current state of keyhole. Decisions and their rationale are recorded in [adr/](adr/README.md).
 
-## Components
+## Overview
 
+```mermaid
+flowchart LR
+  subgraph project[Project]
+    KJ[keyhole.json<br/>references only]
+    HF[.mcp.json / .codex/config.toml<br/>localhost URL + token]
+  end
+  CLI[keyhole CLI]
+  subgraph daemon[keyhole daemon]
+    CTL[control API<br/>Unix socket]
+    GATE[approval gate]
+    RES[secret resolver<br/>TTL cache]
+    DP[data plane<br/>127.0.0.1:7317]
+    EP[proxy endpoints<br/>one per profile+server]
+    MGR[backend manager]
+    ST[(profiles.json)]
+  end
+  PM[(1Password / OS keyring)]
+  H[Harness<br/>Claude Code, Codex]
+  B[MCP backends<br/>stdio process / HTTP]
+  GUI[native dialog]
+  KJ --> CLI
+  CLI -->|apply, remove, status| CTL
+  CLI -->|writes| HF
+  CTL --> ST
+  CTL --> GATE
+  GATE --> GUI
+  H -->|reads| HF
+  H -->|Streamable HTTP + bearer token| DP
+  DP --> EP --> MGR
+  MGR --> GATE
+  MGR --> RES --> PM
+  MGR --> B
+```
+
+## Apply flow
+
+```mermaid
+sequenceDiagram
+  participant C as keyhole apply
+  participant D as daemon (control API)
+  participant G as approval gate
+  participant U as user (dialog)
+  participant S as profile store
+  C->>C: read keyhole.json, validate
+  C->>D: PUT /v1/profiles/{id} (project dir, spec)
+  D->>D: validate, canonicalize project dir, diff against stored spec
+  loop each server with references
+    D->>G: Check(profile, server, spec hash, executable sha256)
+    alt remembered
+      G-->>D: approved
+    else new or changed
+      G->>U: show command, executable, references (no values)
+      U-->>G: allow or deny
+      G-->>D: approved, denied or auto-denied
+    end
+  end
+  D->>S: store unresolved spec and token (token kept on re-apply)
+  D->>D: swap endpoints of added and changed servers, stop backends of removed and changed ones
+  D-->>C: per server status, URL, Authorization header, previously managed names
+  C->>C: merge entries into the harness file, ensure it is gitignored
+  C->>D: PUT /v1/profiles/{id}/managed (emitted names)
+```
+
+No secret is resolved during apply; the dialog is the only point where a spec needs a human. Backends start on the first request.
+
+## Request flow
+
+```mermaid
+flowchart TD
+  R[HTTP request] --> HO{Host and Origin<br/>loopback, listen port?}
+  HO -- no --> F403[403]
+  HO -- yes --> PA{path /p/profile/server/mcp<br/>known?}
+  PA -- no --> F404[404]
+  PA -- yes --> TK{Bearer token of the<br/>profile matches?}
+  TK -- no --> F401[401]
+  TK -- yes --> PV{MCP-Protocol-Version<br/>at least 2026-07-28?}
+  PV -- yes --> SL[stateless Streamable HTTP handler]
+  PV -- no --> SF[stateful handler<br/>sessions idle out after 10 min]
+  SL --> EP[proxy Endpoint]
+  SF --> EP
+  EP --> ACQ[Manager.Acquire per request]
+  ACQ --> GT[approval gate check]
+  GT --> CON[resolve secrets, connect lazily]
+  CON --> UP[forward to upstream session]
+```
+
+Both handler kinds serve the same per-endpoint MCP server. `Acquire` runs for every forwarded request; sessions are never cached across requests, so a crashed or idle-stopped backend reconnects transparently. Tools, prompts, resources and templates are mirrored from the backend and re-synced when it reports a list change.
+
+## Elicitation flow
+
+```mermaid
+sequenceDiagram
+  participant H as Harness
+  participant E as proxy Endpoint
+  participant B as backend
+  H->>E: tools/call
+  E->>B: tools/call (upstream session)
+  B-->>E: elicitation request
+  E->>E: park the upstream call under a random RequestState
+  E-->>H: result with InputRequests + RequestState
+  H->>H: ask the user
+  H->>E: tools/call retry with InputResponses + RequestState
+  E->>B: elicitation response (resumes the parked call)
+  B-->>E: tool result
+  E-->>H: tool result
+```
+
+The SDK server fulfils the same flow for clients of the older protocol generation, so there is one code path. A client without the elicitation capability gets a decline. When several calls are in flight on one backend the elicitation is declined and a warning is logged, because it cannot be attributed. Parked calls expire after the elicitation timeout. Roots and sampling are not advertised to backends.
+
+## Secret flow
+
+```mermaid
+flowchart LR
+  P[(1Password / keyring)] -->|secrets.Value, redacted| R[Resolver<br/>in-memory cache, 5 min]
+  R --> E[child env assembly<br/>spec.Resolve]
+  R --> H[header injection<br/>RoundTripper]
+  E --> B[stdio backend process]
+  H --> U[HTTP backend request]
+```
+
+Plaintext exists only in the provider's own code, the in-memory resolver cache, child environment assembly (and thus the backend process) and the HTTP header injection transport. Every value is a `secrets.Value` that prints as `[REDACTED]`; errors and logs never contain values, and upstream errors that could embed a secret-bearing URL are sanitized. Secrets are resolved at backend spawn, so a rotated secret takes effect on the next spawn. Approvals live in memory only, so nothing on disk can forge one.
+
+## State on disk
+
+| Location | Content |
+| --- | --- |
+| Config (`$XDG_CONFIG_HOME/keyhole/config.toml`; macOS `~/Library/Application Support/keyhole/`) | Daemon configuration, no secrets. |
+| State (`$XDG_STATE_HOME/keyhole/profiles.json`; macOS same support directory) | Per profile: project directory, harness, unresolved spec with references only, endpoint token, managed server names, last used. Directory 0700, file 0600, atomic writes. |
+| Runtime (`$XDG_RUNTIME_DIR/keyhole/control.sock`; macOS same support directory) | Control socket, directory 0700, socket 0600, peer uid checked. |
+| Project | `keyhole.json` (committed) and the generated harness file (gitignored; localhost URLs and the endpoint token only). |
+| Service files | systemd user unit or launchd plist holding the executable path and `PATH`. |
+
+Approvals, resolved secrets and backend state are never persisted.
+
+## Components
 - `cmd/keyhole`: single binary with a cobra root command (`--version`); subcommands are added as one file each.
 - `internal/version`: build version injected with ldflags.
 - `internal/paths`: platform config, state and runtime directories.
@@ -24,11 +159,29 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 - `internal/control`: control API, HTTP/JSON over the Unix socket `<runtime>/control.sock` (dir 0700, socket 0600). Every accepted connection is checked with `SO_PEERCRED` (Linux) or `LOCAL_PEERCRED` (macOS) and closed unless the peer uid is the daemon's. A stale socket is replaced only if it is a socket nobody serves. Bodies are limited to 1 MiB, unknown JSON fields are rejected, errors are `{"error": "..."}`, unknown routes 404. Routes: `PUT /v1/profiles/{id}` (apply; `id` must be the profile id of `projectDir`), `PUT /v1/profiles/{id}/managed` (JSON array of names emitted into the harness file), `DELETE /v1/profiles/{id}`, `GET /v1/profiles`, `GET /v1/status` (profiles, backends, providers, pending approvals), `POST /v1/secrets/flush`, `POST /v1/prune` (returns removed ids), `GET /v1/approvals` (approved and pending), `DELETE /v1/approvals/{profile}/{server}` (revoke and stop the backend), `POST /v1/approvals/pending/{id}/approve` and `/deny` (403 unless `approval.headless = "cli"`). `Client` wraps every route; a missing or refusing socket yields `ErrDaemonDown` with start instructions; `Apply` has no timeout of its own because it waits on approval dialogs.
 - `internal/daemon`: `Run` builds the resolver (configured providers; the 1Password service-account token is read from the keyring), the approval gate (native dialog; without a GUI the CLI queue when `approval.headless = "cli"`, else an error), the backend manager, the profile store (`<state>/profiles.json`) and the endpoints of every stored profile, then binds the data plane (URLs use the bound address) and the control socket, prunes, and signals `READY=1` to systemd (Linux). Apply: validate the spec (400 on error), canonicalize the project dir (symlinks resolved; stored, used for backends and shown in the dialog), diff against the stored profile, run the approval gate synchronously for every server with references (a remembered approval passes without a dialog; status `ready`, `denied` (also when auto-denied), or `error` with the message), store the profile keeping its token, swap in new endpoints for added and changed servers, close replaced endpoints and stop backends of removed and changed servers; every server gets `http://<listen>/p/<id>/<name>/mcp` and `Authorization: Bearer <token>`, a denied one too. `DELETE /v1/approvals/{profile}/{server}` answers 404 for an unknown profile or server. Once shutdown begins, mutations (apply, remove, managed, prune) answer 503 and shutdown waits for running ones. Prune (at start, hourly, on request) removes profiles whose project dir is gone or that were unused for `prune_after`: close endpoints, stop backends, delete. On context cancel it signals `STOPPING=1`, stops both servers, closes endpoints, flushes the store, closes the manager and removes the socket.
 - `internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers: `Merge` (name validation, foreign-entry check, stale managed removal), `WriteFileAtomic` (temp + rename, file 0600, dir 0700, no rewrite when identical) and `EnsureGitignored` (appends `/<path>` to `.gitignore`; `ErrTracked` when git tracks the file). `internal/harness/claudecode` merges `mcpServers.<name> = {type: http, url, headers}` into `.mcp.json`; `internal/harness/codex` merges `[mcp_servers.<name>]` (`url`, `http_headers`, `startup_timeout_sec = 90`) into `.codex/config.toml` and warns that Codex only reads it in trusted projects (comments and key order of that file are not preserved). A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced; unparseable files are left untouched. Files contain only localhost URLs and the endpoint token.
+- `test/e2e`: end-to-end tests (build tag `integration`). They build `keyhole` with `-tags integration` and the test server, run the real daemon with isolated `HOME`/`XDG_*` directories and a free port, and drive `apply`, a go-sdk client call, `remove` and SIGTERM shutdown. The `[testing]` config table (`fake_approver`, `fake_provider`) is compiled in only with `-tags integration` (`internal/config/testing_integration.go`, wired in `cmd/keyhole/testing_integration.go`, with a startup warning); normal and release builds reject the table.
 
 ## Threat model
 
 keyhole defends against secrets landing in files, git or backups, and against an agent (an LLM with shell access, possibly prompt-injected) reading or exfiltrating them.
 
+```mermaid
+flowchart TB
+  subgraph A[Holds without a sandbox]
+    A1[no secrets in any file]
+    A2[secrets resolved only for specs approved in the native dialog]
+    A3[harness file holds no secrets]
+    A4[1Password: per-app authorization for other processes]
+  end
+  subgraph B[Holds only with a sandbox]
+    B1[backend env hidden from /proc and ps]
+    B2[keyring items unreadable via secret-tool / security]
+    B3[daemon binary, unit and state protected from tampering]
+  end
+```
+
 Without a sandbox: no secrets in any file; secrets are resolved only for user-approved specs via the GUI gate; the harness file holds no secrets; with 1Password, other processes cannot read the vault without 1Password's per-app authorization.
 
 Only with a sandbox: backend env hidden from `/proc/<pid>/environ`; keyring items unreadable via `secret-tool`/`security`; daemon binary, unit and state files protected from tampering. A determined same-UID, unsandboxed attacker can defeat any user-space daemon.
+
+The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other projects and processes from cross-calling. The data plane binds loopback only and checks Host and Origin against DNS rebinding.

@@ -36,6 +36,7 @@ internal/harness/claudecode/  Claude Code .mcp.json emitter
 internal/harness/codex/  Codex .codex/config.toml emitter
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
 internal/testutil/  shared test helpers (BuildTestServer)
+test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
@@ -49,7 +50,7 @@ Update this section whenever a package or directory is added or removed.
 - `make setup`: enable git hooks.
 - `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
 - `make test`: `go test -race ./...`.
-- `make test-integration`: tests with build tag `integration`.
+- `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
 - `make lint`: golangci-lint.
 - `make fmt`: gofmt the tree.
 - `make hooks-test`: test the commit-msg hook.
@@ -60,6 +61,7 @@ Update this section whenever a package or directory is added or removed.
 - TDD: write the failing test first, watch it fail, then implement.
 - `go test -short ./...` runs in pre-commit and must stay under about 20 s.
 - Build tag `integration`: slower tests that spawn processes or sockets; run in CI.
+- The `[testing]` config table (`fake_approver`, `fake_provider`) exists only in binaries built with `-tags integration` (`internal/config/testing_integration.go`, `cmd/keyhole/testing_integration.go`); normal and release builds reject it. Never add the tag to `make build` or `scripts/build-release.sh`. `test/e2e` builds its own tagged binary and isolates `HOME` and `XDG_*`, so it never touches the real keyring or shows a dialog.
 - Build tag `manual`: tests needing a real 1Password account, keyring or GUI; never run in CI.
 - OS-specific code uses `//go:build linux` / `//go:build darwin`; other platforms get stubs returning `errors.ErrUnsupported`.
 
