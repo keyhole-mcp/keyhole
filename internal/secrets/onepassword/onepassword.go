@@ -36,12 +36,12 @@ type clientFunc func(ctx context.Context, cfg config.OnePasswordConfig, token st
 
 // lazy creates the client on first use. A failed creation is not cached, so
 // the next call retries (for example after the user unlocks 1Password),
-// except when the user denied 1Password's authorization prompt: that answer
-// is remembered for denialCooldown (or until forgetDenial), so that every
-// request does not prompt again. A
-// client whose call fails with a connection-type error is dropped and the
-// call retried once with a new client, so a restarted or relocked desktop
-// app does not leave a broken client cached.
+// except when the user denied the desktop app's authorization prompt: that
+// answer is remembered for denialCooldown (or until forgetDenial), so that
+// every request does not prompt again. A client whose call fails with a
+// connection-type error is dropped and the call retried once with a new
+// client, so a restarted or relocked desktop app does not leave a broken
+// client cached.
 type lazy struct {
 	cfg config.OnePasswordConfig
 	mk  clientFunc
@@ -97,7 +97,7 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 	}
 	api, err := l.mk(ctx, l.cfg, token)
 	if err != nil {
-		if userDenial(err) {
+		if l.rememberDenial(ctx, err) {
 			l.deniedUntil = l.now().Add(denialCooldown)
 			l.denied = fmt.Errorf("1Password authorization was denied; keyhole asks again after %s (or after keyhole status --flush-secrets): %w",
 				l.deniedUntil.Format(time.TimeOnly), err)
@@ -108,6 +108,18 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 	l.gen++
 	l.api = api
 	return api, l.gen, nil
+}
+
+// rememberDenial reports whether the creation error err is the user's answer
+// to the desktop app's authorization prompt, so it is cached for
+// denialCooldown. A cancelled or timed-out caller is not an answer, and a
+// service account has no prompt to deny.
+func (l *lazy) rememberDenial(ctx context.Context, err error) bool {
+	if l.cfg.Auth != "desktop" || ctx.Err() != nil ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return userDenial(err)
 }
 
 // drop forgets the client of generation gen if it is still the cached one,

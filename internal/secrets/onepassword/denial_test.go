@@ -3,6 +3,7 @@ package onepassword
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -176,5 +177,76 @@ func TestFactoryProvidersFlushSharedDenial(t *testing.T) {
 		if d != nil {
 			t.Fatalf("%s: Flush left the denial in place", p.Scheme())
 		}
+	}
+}
+
+// TestCreationErrorsNotCachedAsDenial: only the user's answer to the desktop
+// app's prompt is remembered. A cancelled or timed-out caller, or a
+// service-account error (there is no prompt to deny), is not.
+func TestCreationErrorsNotCachedAsDenial(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancel2 := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	defer cancel2()
+	for _, tc := range []struct {
+		name string
+		auth string
+		ctx  context.Context
+		err  error
+	}{
+		{"ctx cancelled", "desktop", cancelled, errors.New("error initializing client: request canceled")},
+		{"ctx deadline", "desktop", expired, errors.New("error initializing client: request cancelled")},
+		{"wraps Canceled", "desktop", context.Background(), fmt.Errorf("error initializing client: %w", context.Canceled)},
+		{"wraps DeadlineExceeded", "desktop", context.Background(), fmt.Errorf("error initializing client: request cancelled: %w", context.DeadlineExceeded)},
+		{"service account denied", "service-account", context.Background(), errors.New(sdkDenial)},
+		{"service account access denied", "service-account", context.Background(), errors.New("error initializing client: access denied for token")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTokenLookup(t, func(context.Context, string) (string, error) { return "tok", nil })
+			l, _, n, allow := denyingLazy(tc.err)
+			l.cfg.Auth = tc.auth
+			_, err := l.get(tc.ctx)
+			if err == nil {
+				t.Fatal("want error")
+			}
+			if strings.Contains(err.Error(), "authorization was denied") {
+				t.Errorf("error %q reported as a user denial", err)
+			}
+			allow.Store(true)
+			if _, err := l.get(context.Background()); err != nil {
+				t.Fatalf("second call: %v (error was cached)", err)
+			}
+			if n.Load() != 2 {
+				t.Fatalf("client created %d times, want 2", n.Load())
+			}
+		})
+	}
+}
+
+// TestConcurrentCallsAtCooldownEndPromptOnce: many lookups arriving as the
+// cooldown ends make exactly one new client creation (one prompt).
+func TestConcurrentCallsAtCooldownEndPromptOnce(t *testing.T) {
+	l, clk, n, allow := denyingLazy(errors.New(sdkDenial))
+	if _, err := l.get(context.Background()); err == nil {
+		t.Fatal("want denial error")
+	}
+	allow.Store(true)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 100 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := l.get(context.Background()); err != nil {
+				t.Errorf("after cooldown: %v", err)
+			}
+		}()
+	}
+	clk.Advance(denialCooldown)
+	close(start)
+	wg.Wait()
+	if n.Load() != 2 {
+		t.Fatalf("client created %d times, want 2 (one new prompt)", n.Load())
 	}
 }
