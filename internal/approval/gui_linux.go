@@ -11,8 +11,12 @@ import (
 	"time"
 )
 
-// sessionKeys are the variables a dialog needs to reach the desktop session.
-var sessionKeys = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
+// liveKeys are the display variables taken from the systemd user manager's
+// live environment. XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS always come
+// from the daemon's own environment: they are correct for its session, and
+// taking them from the user manager would let anyone who can change that
+// environment redirect the dialog's runtime directory and bus.
+var liveKeys = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"}
 
 // liveEnvTimeout bounds the systemctl call made before each dialog.
 const liveEnvTimeout = 2 * time.Second
@@ -22,7 +26,7 @@ func (GUI) Ask(ctx context.Context, r Request) (bool, error) {
 }
 
 // askLinux shows the dialog with the daemon environment base, overridden by
-// the live session values from live. The systemd user service often starts
+// the live display values from live (liveKeys only). The systemd user service often starts
 // before the desktop exports its display variables, so the daemon's own
 // environment may be stale or empty; live failing falls back to base.
 func askLinux(ctx context.Context, r Request, base []string, live func(context.Context) (map[string]string, error), lookPath func(string) (string, error)) (bool, error) {
@@ -44,7 +48,7 @@ func askLinux(ctx context.Context, r Request, base []string, live func(context.C
 	return runDialog(ctx, env, path, kdialogArgs(msg), 1, 2)
 }
 
-// systemdSessionEnv reads the session variables from the systemd user
+// systemdSessionEnv reads the display variables from the systemd user
 // manager's current environment.
 func systemdSessionEnv(ctx context.Context) (map[string]string, error) {
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show-environment").Output()
@@ -54,7 +58,7 @@ func systemdSessionEnv(ctx context.Context) (map[string]string, error) {
 	return parseShowEnvironment(out), nil
 }
 
-// parseShowEnvironment extracts sessionKeys from `systemctl --user
+// parseShowEnvironment extracts liveKeys from `systemctl --user
 // show-environment` output. Lines that are malformed, empty-valued or
 // shell-quoted (systemd writes values with special characters as $'...')
 // are skipped rather than decoded.
@@ -62,7 +66,7 @@ func parseShowEnvironment(out []byte) map[string]string {
 	m := map[string]string{}
 	for _, l := range strings.Split(string(out), "\n") {
 		k, v, ok := strings.Cut(l, "=")
-		if !ok || v == "" || !isSessionKey(k) {
+		if !ok || v == "" || !isLiveKey(k) {
 			continue
 		}
 		if strings.HasPrefix(v, "$'") || strings.HasPrefix(v, "'") || strings.HasPrefix(v, `"`) {
@@ -73,8 +77,8 @@ func parseShowEnvironment(out []byte) map[string]string {
 	return m
 }
 
-func isSessionKey(k string) bool {
-	for _, s := range sessionKeys {
+func isLiveKey(k string) bool {
+	for _, s := range liveKeys {
 		if k == s {
 			return true
 		}
@@ -82,18 +86,18 @@ func isSessionKey(k string) bool {
 	return false
 }
 
-// mergeSessionEnv returns base with the non-empty values of live replacing
-// or adding their keys.
+// mergeSessionEnv returns base with the non-empty liveKeys values of live
+// replacing or adding their keys; other keys in live are ignored.
 func mergeSessionEnv(base []string, live map[string]string) []string {
-	out := make([]string, 0, len(base)+len(live))
+	out := make([]string, 0, len(base)+len(liveKeys))
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
-		if live[k] != "" {
+		if isLiveKey(k) && live[k] != "" {
 			continue
 		}
 		out = append(out, kv)
 	}
-	for _, k := range sessionKeys {
+	for _, k := range liveKeys {
 		if v := live[k]; v != "" {
 			out = append(out, k+"="+v)
 		}

@@ -51,11 +51,11 @@ func TestParseShowEnvironment(t *testing.T) {
 		"XDG_RUNTIME_DIR=/run/user/1000\n" +
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\n"
 	got := parseShowEnvironment([]byte(out))
+	// XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are never taken from the
+	// user manager: the daemon's own values are right for its session.
 	want := map[string]string{
-		"DISPLAY":                  ":1",
-		"WAYLAND_DISPLAY":          "wayland-1",
-		"XDG_RUNTIME_DIR":          "/run/user/1000",
-		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+		"DISPLAY":         ":1",
+		"WAYLAND_DISPLAY": "wayland-1",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
@@ -76,6 +76,17 @@ func TestMergeSessionEnv(t *testing.T) {
 	}
 	if n := countKey(got, "DISPLAY"); n != 1 {
 		t.Fatalf("DISPLAY appears %d times", n)
+	}
+}
+
+func TestMergeSessionEnvIgnoresRuntimeAndBus(t *testing.T) {
+	base := []string{"XDG_RUNTIME_DIR=/run/user/1000", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"}
+	got := envMap(mergeSessionEnv(base, map[string]string{
+		"XDG_RUNTIME_DIR":          "/tmp/evil",
+		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/evil/bus",
+	}))
+	if got["XDG_RUNTIME_DIR"] != "/run/user/1000" || got["DBUS_SESSION_BUS_ADDRESS"] != "unix:path=/run/user/1000/bus" {
+		t.Fatalf("merged = %v", pick(got))
 	}
 }
 
@@ -148,12 +159,12 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 	t.Run("live wayland with empty daemon env", func(t *testing.T) {
 		look, rec := fakeDialog(t, 0)
 		ok, err := askLinux(context.Background(), req, []string{"PATH=/bin:/usr/bin"},
-			liveEnv(map[string]string{"WAYLAND_DISPLAY": "wayland-1", "XDG_RUNTIME_DIR": "/run/user/1"}, nil), look)
+			liveEnv(map[string]string{"WAYLAND_DISPLAY": "wayland-1"}, nil), look)
 		if err != nil || !ok {
 			t.Fatal(ok, err)
 		}
 		got := readRecordedEnv(t, rec)
-		if got["WAYLAND_DISPLAY"] != "wayland-1" || got["XDG_RUNTIME_DIR"] != "/run/user/1" {
+		if got["WAYLAND_DISPLAY"] != "wayland-1" {
 			t.Fatalf("dialog env = %v", pick(got))
 		}
 	})
@@ -167,6 +178,24 @@ func TestAskLinuxLiveEnvironment(t *testing.T) {
 		}
 		got := readRecordedEnv(t, rec)
 		if got["DISPLAY"] != ":5" || got["XAUTHORITY"] != "/fresh" || got["KEEP"] != "1" {
+			t.Fatalf("dialog env = %v", pick(got))
+		}
+	})
+
+	t.Run("runtime dir and bus come from the daemon env", func(t *testing.T) {
+		look, rec := fakeDialog(t, 0)
+		base := []string{"PATH=/bin:/usr/bin", "XDG_RUNTIME_DIR=/run/user/1000", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"}
+		if _, err := askLinux(context.Background(), req, base,
+			liveEnv(map[string]string{
+				"WAYLAND_DISPLAY":          "/run/user/1000/wayland-1", // absolute: allowed by the protocol
+				"XDG_RUNTIME_DIR":          "/tmp/evil",
+				"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/evil/bus",
+			}, nil), look); err != nil {
+			t.Fatal(err)
+		}
+		got := readRecordedEnv(t, rec)
+		if got["WAYLAND_DISPLAY"] != "/run/user/1000/wayland-1" || got["XDG_RUNTIME_DIR"] != "/run/user/1000" ||
+			got["DBUS_SESSION_BUS_ADDRESS"] != "unix:path=/run/user/1000/bus" {
 			t.Fatalf("dialog env = %v", pick(got))
 		}
 	})
