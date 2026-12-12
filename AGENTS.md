@@ -39,6 +39,7 @@ internal/testserver/  MCP test server (main) and its constructor (server/), buil
 internal/testutil/  shared test helpers (BuildTestServer, ShortTempDir)
 test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server
 documentation/      architecture.md and adr/
+vendor/             vendored Go dependencies (generated, never hand-edited)
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
@@ -53,7 +54,8 @@ Update this section whenever a package or directory is added or removed.
 - `make test`: `go test -race ./...`.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
 - `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync).
-- `make fmt`: gofmt the tree.
+- `make vendor`: `go mod tidy && go mod vendor`.
+- `make fmt`: gofmt the tree (excluding `vendor/`).
 - `make hooks-test`: test the commit-msg hook.
 - `make release-snapshot`: build and package a host-platform release archive (`scripts/build-release.sh`).
 
@@ -86,6 +88,11 @@ Update this section whenever a package or directory is added or removed.
 2. The emitted file contains only localhost URLs and the endpoint token, never secrets; the client gitignores it.
 3. Register it, add golden-file tests, and add a `--harness` value in `cmd/keyhole`.
 4. Update `documentation/architecture.md` and `README.md`.
+
+## Dependencies
+
+- Dependencies are vendored (ADR 0014). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
+- Never hand-edit `vendor/`. CI fails if `vendor/` differs from `go.mod`/`go.sum`.
 
 ## Commit rules
 
