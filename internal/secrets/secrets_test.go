@@ -58,15 +58,15 @@ func TestResolverCachesWithinTTL(t *testing.T) {
 			t.Fatalf("%v", err)
 		}
 	}
-	if f.Calls != 1 {
-		t.Fatalf("calls=%d", f.Calls)
+	if f.CallCount() != 1 {
+		t.Fatalf("calls=%d", f.CallCount())
 	}
 	c.t = c.t.Add(2 * time.Minute)
 	if _, err := r.Resolve(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
-	if f.Calls != 2 {
-		t.Fatalf("calls=%d", f.Calls)
+	if f.CallCount() != 2 {
+		t.Fatalf("calls=%d", f.CallCount())
 	}
 }
 
@@ -79,13 +79,13 @@ func TestResolveSetCaches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f.Calls != 1 {
-		t.Fatalf("calls=%d", f.Calls)
+	if f.CallCount() != 1 {
+		t.Fatalf("calls=%d", f.CallCount())
 	}
 	c.t = c.t.Add(2 * time.Minute)
 	_, _ = r.ResolveSet(context.Background(), "fake", "dev")
-	if f.Calls != 2 {
-		t.Fatalf("calls=%d", f.Calls)
+	if f.CallCount() != 2 {
+		t.Fatalf("calls=%d", f.CallCount())
 	}
 }
 
@@ -98,8 +98,8 @@ func TestFlushClearsCache(t *testing.T) {
 	r.Flush()
 	_, _ = r.Resolve(context.Background(), ref)
 	_, _ = r.ResolveSet(context.Background(), "fake", "dev")
-	if f.Calls != 4 {
-		t.Fatalf("calls=%d", f.Calls)
+	if f.CallCount() != 4 {
+		t.Fatalf("calls=%d", f.CallCount())
 	}
 }
 
@@ -185,5 +185,55 @@ func TestBuildSkipsDisabledAndRegistryPanics(t *testing.T) {
 	}
 	if s := r.Schemes(); len(s) != 1 || s[0] != "fake" {
 		t.Fatalf("schemes=%v", s)
+	}
+}
+
+type holder struct {
+	name  string
+	token Value
+}
+
+func TestValueRedactedAsUnexportedField(t *testing.T) {
+	h := holder{"a", NewValue(plain)}
+	var outs []string
+	for _, x := range []any{h, &h} {
+		outs = append(outs, fmt.Sprintf("%v|%+v|%#v|%s", x, x, x, x))
+		for _, mk := range []func(*bytes.Buffer) *slog.Logger{
+			func(b *bytes.Buffer) *slog.Logger { return slog.New(slog.NewTextHandler(b, nil)) },
+			func(b *bytes.Buffer) *slog.Logger { return slog.New(slog.NewJSONHandler(b, nil)) },
+		} {
+			var b bytes.Buffer
+			mk(&b).Info("x", "h", x)
+			outs = append(outs, b.String())
+		}
+	}
+	for _, o := range outs {
+		if strings.Contains(o, plain) {
+			t.Fatalf("plaintext leaked: %s", o)
+		}
+	}
+}
+
+type leakyProv struct{ calls int }
+
+func (*leakyProv) Scheme() string { return "leaky" }
+func (l *leakyProv) Resolve(context.Context, string) (Value, error) {
+	l.calls++
+	v := NewValue(plain)
+	return v, fmt.Errorf("lookup failed (value %v)", v)
+}
+
+func TestErrorPathDoesNotLeakOrCacheValue(t *testing.T) {
+	p := &leakyProv{}
+	r := NewResolver([]Provider{p}, time.Minute, time.Now)
+	ref := subst.Ref{Scheme: "leaky", Path: "x"}
+	for i := 0; i < 2; i++ {
+		v, err := r.Resolve(context.Background(), ref)
+		if err == nil || strings.Contains(err.Error(), plain) || v.Reveal() != "" {
+			t.Fatalf("v=%q err=%v", v.Reveal(), err)
+		}
+	}
+	if p.calls != 2 {
+		t.Fatalf("error result was cached: calls=%d", p.calls)
 	}
 }
