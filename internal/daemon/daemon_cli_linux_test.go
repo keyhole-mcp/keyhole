@@ -12,9 +12,12 @@ import (
 )
 
 // noGUI runs the daemon's own approver with a dialog that reports ErrNoGUI,
-// so no real dialog can appear whatever the session provides.
+// so no real dialog can appear whatever the session provides. DISPLAY and
+// WAYLAND_DISPLAY are cleared as well, in case the fake is ever bypassed.
 func noGUI(t *testing.T, e *env) {
 	t.Helper()
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
 	e.realApprover = true
 	e.gui = noDialog{}
 }
