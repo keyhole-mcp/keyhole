@@ -12,10 +12,12 @@ Agents run sandboxed only sometimes, so the guarantees come in two tiers.
 
 | Tier | Guarantee |
 | --- | --- |
-| Without a sandbox | keyhole never writes secrets to disk, so none reaches a file, git or a backup. A secret is resolved only for a server spec you approved in a native dialog (any change to the spec asks again). The generated harness file holds no secret. With 1Password, other processes cannot read the vault without 1Password's per-app authorization prompt. |
+| Without a sandbox | keyhole never writes secrets to disk, so none reaches a file, git or a backup. A secret is resolved only for a server spec you approved in a native dialog (any change to the spec asks again), and every local server needs that approval, with or without secret references. The generated harness file holds no secret. With 1Password, other processes cannot read the vault without 1Password's per-app authorization prompt. |
 | Only with a sandbox | The backend's environment is hidden from `/proc/<pid>/environ` and `ps`. Keyring items cannot be read with `secret-tool` or `security`. The daemon binary, service unit and state files cannot be tampered with. |
 
-The sandbox tier holds only if the sandbox also denies the agent the control socket, `$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux and `~/Library/Application Support/keyhole/control.sock` on macOS, and keyhole's config and state directories. Anything that can reach the socket can register a server spec and make the daemon spawn its command outside the sandbox: a spec without secret references runs without an approval dialog, and with `approval.headless = "cli"` any process of your user that reaches the socket can approve pending requests. The loopback data plane only needs the endpoint URL and token from the harness file.
+The sandbox tier holds only if the sandbox also denies the agent the control socket, `$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux and `~/Library/Application Support/keyhole/control.sock` on macOS, and keyhole's config and state directories. Anything that can reach the socket can register a server spec, but every spawned process needs an approval dialog first, so the daemon does not start a command outside the sandbox unless you click allow. The exception is `approval.headless = "cli"`: any process of your user that reaches the socket can then approve pending requests itself. The loopback data plane only needs the endpoint URL and token from the harness file.
+
+**Backend stderr is logged.** keyhole logs each line a backend writes to stderr at info level to the daemon log (journald on Linux, `~/Library/Logs/keyhole.log` on macOS). If a backend prints a secret to stderr, that secret ends up in the log on disk, so the "never writes secrets to disk" guarantee does not cover what a backend itself prints. Set `log_level = "warn"` to drop backend stderr.
 
 The OS may still page process memory to swap or write core dumps; disable core dumps or use encrypted swap if that matters. A determined, unsandboxed process running as your user can defeat any user-space daemon; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
 
@@ -57,7 +59,7 @@ The daemon reads `$XDG_CONFIG_HOME/keyhole/config.toml` (default `~/.config/keyh
 ```toml
 listen = "127.0.0.1:7317"       # loopback only: 127.0.0.0/8, ::1 or localhost
 prune_after = "720h"            # remove profiles unused this long
-log_level = "info"              # "debug", "info", "warn" or "error"
+log_level = "info"              # "debug", "info", "warn" or "error"; "info" logs backend stderr lines to disk, "warn" drops them
 
 [providers.keyring]
 enabled = true                  # default
@@ -227,7 +229,7 @@ A project setup script simply runs `keyhole apply` (add `--harness codex` for Co
 
 ## Approval
 
-A server spec that references secrets must be approved before the daemon resolves anything for it. The dialog (`osascript` on macOS, `zenity` or `kdialog` on Linux) shows the project directory, server, profile, full command and arguments, working directory, the resolved executable path with its SHA-256, every env var and header with its references by name, `envFrom` entries and the list of secrets. It never shows values. Launchers and interpreters (`npx`, `uvx`, `node`, `python`, `sh`, `docker`, ...) and environment variables that change what runs (`PATH`, `LD_*`, `NODE_OPTIONS`, ...) are flagged because the executable hash cannot pin the code they run.
+Every local (stdio) server must be approved before the daemon starts it, whether or not it references secrets; a remote HTTP server needs approval only when it references secrets. A stdio server without references gets the same dialog, which says "no secret references". Expect one dialog per stdio server after each daemon start. The dialog (`osascript` on macOS, `zenity` or `kdialog` on Linux) shows the project directory, server, profile, full command and arguments, working directory, the resolved executable path with its SHA-256, every env var and header with its references by name, `envFrom` entries and the list of secrets. It never shows values. Launchers and interpreters (`npx`, `uvx`, `node`, `python`, `sh`, `docker`, ...) and environment variables that change what runs (`PATH`, `LD_*`, `NODE_OPTIONS`, ...) are flagged because the executable hash cannot pin the code they run.
 
 Approval is keyed by profile, server, spec hash and executable hash, so a changed spec or a changed binary asks again. Approvals are held in daemon memory only: after a restart or new login each server is approved again (at `apply`, or at the first connection for stored profiles). The dialog waits `timeouts.approval`. After `approval.max_denials` denials (default 3) of the same spec, or of the same project and server, further requests are denied without a dialog. `keyhole approvals list` shows what is approved and pending; `keyhole approvals revoke <server>` withdraws an approval and stops that backend.
 

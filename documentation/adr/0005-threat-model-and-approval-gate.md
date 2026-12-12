@@ -1,6 +1,6 @@
 # 0005. Threat model tiers and the GUI approval gate
 
-Status: Accepted
+Status: Accepted. Amended by 0012
 
 ## Context
 
