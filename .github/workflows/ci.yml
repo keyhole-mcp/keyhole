@@ -51,6 +51,39 @@ jobs:
             sh .githooks/commit-msg "$RUNNER_TEMP/msg"
           done
 
+  # The release build on the same four runner/target legs as release.yml,
+  # with a snapshot version and no upload, so runner availability and the
+  # darwin/amd64 CGO cross-build are exercised before any release.
+  release-build:
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-latest, os: linux, arch: amd64}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64}
+          - {runner: macos-latest, os: darwin, arch: arm64}
+          - {runner: macos-latest, os: darwin, arch: amd64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and package
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          if [ "${{ matrix.os }}-${{ matrix.arch }}" = darwin-amd64 ]; then
+            export CC="clang -arch x86_64"
+            export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
+          fi
+          sh scripts/build-release.sh 0.0.0-ci "${{ matrix.os }}" "${{ matrix.arch }}"
+      - name: Check the archive
+        run: |
+          name=keyhole_0.0.0-ci_${{ matrix.os }}_${{ matrix.arch }}
+          tar -tzf "$name.tar.gz" | grep -qx './keyhole'
+          test -s "$name.tar.gz.sha256"
+
   links:
     runs-on: ubuntu-latest
     steps:
