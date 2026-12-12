@@ -85,21 +85,25 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	if path == "" {
 		path = em.DefaultPath(project)
 	}
+	prevData, prevErr := os.ReadFile(path)
 	managed, err := em.Write(path, entries, resp.Managed, force)
 	if err != nil {
 		return err
+	}
+	if err := setManaged(c, resp.Profile, managed); err != nil {
+		if prevErr == nil {
+			_ = harness.WriteFileAtomic(path, prevData)
+		} else if errors.Is(prevErr, os.ErrNotExist) {
+			_ = os.Remove(path)
+		}
+		return fmt.Errorf("record managed entries with the daemon: %w (the harness file was restored; rerun keyhole apply)", err)
 	}
 	if w, ok := em.(harness.Warner); ok {
 		for _, msg := range w.Warnings() {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
 		}
 	}
-	if err := ensureIgnored(cmd, project, path); err != nil {
-		return err
-	}
-	if err := c.SetManaged(resp.Profile, managed); err != nil {
-		return err
-	}
+	ignoreErr := ensureIgnored(cmd, project, path)
 
 	notReady := false
 	for _, n := range names {
@@ -119,11 +123,17 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 			fmt.Fprintln(cmd.OutOrStdout(), line)
 		}
 	}
+	if ignoreErr != nil {
+		return ignoreErr
+	}
 	if notReady {
 		return &exitError{code: 2}
 	}
 	return nil
 }
+
+// setManaged records the emitted names; tests replace it.
+var setManaged = func(c *control.Client, id string, names []string) error { return c.SetManaged(id, names) }
 
 // ensureIgnored adds the generated file to the project's .gitignore.
 // Problems that concern the token leaking into git are warnings.

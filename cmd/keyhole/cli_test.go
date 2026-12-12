@@ -356,3 +356,118 @@ func TestTrimOneNewline(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyGitignoreFailureStillRecordsManaged(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	gi := filepath.Join(e.project, ".gitignore")
+	if err := os.Mkdir(gi, 0o700); err != nil { // unreadable as a file
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err == nil || exitCode(err) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil && strings.Contains(err.Error(), "--force") {
+		t.Fatalf("rerun hit foreign entry: %v", err)
+	}
+	if err := os.Remove(gi); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+}
+
+func TestApplySetManagedFailureRollsBack(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	prev := setManaged
+	setManaged = func(*control.Client, string, []string) error { return errors.New("boom") }
+	_, _, err := e.run("apply", "--project", e.project)
+	setManaged = prev
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "rerun") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf(".mcp.json should be rolled back, stat err = %v", err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+}
+
+func TestRemoveWriteFailureKeepsProfile(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	mcp := filepath.Join(e.project, ".mcp.json")
+	if err := os.WriteFile(mcp, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("remove", "--project", e.project); err == nil || exitCode(err) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+	out, _, _ := e.run("status", "--json")
+	if !strings.Contains(out, `"gh"`) {
+		t.Fatalf("profile should still exist: %s", out)
+	}
+}
+
+func TestRemoveMissingHarnessFileWarns(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.project, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, errs, err := e.run("remove", "-q", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errs, "warning: ") || !strings.Contains(errs, "not found") || !strings.Contains(errs, "gh") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+func TestDaemonCommandExitsCleanlyOnCancel(t *testing.T) {
+	e := newCLIEnv(t)
+	cfgPath := filepath.Join(e.dirs.Config, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("listen = \"127.0.0.1:0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := newRootCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"daemon", "--config", cfgPath})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	client := control.NewClient(e.dirs.SocketPath())
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := client.Status(); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("daemon not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if exitCode(err) != 0 {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("daemon did not stop")
+	}
+}

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -46,9 +48,6 @@ func newRemoveCmd() *cobra.Command {
 			if found == nil {
 				return fmt.Errorf("no keyhole profile for %s (run keyhole apply first)", project)
 			}
-			if err := c.Remove(id); err != nil {
-				return err
-			}
 			if len(found.Managed) > 0 {
 				em, err := harness.Get(found.Harness)
 				if err != nil {
@@ -58,11 +57,17 @@ func newRemoveCmd() *cobra.Command {
 				if path == "" {
 					path = em.DefaultPath(project)
 				}
-				if _, err := os.Stat(path); err == nil {
-					if _, err := em.Write(path, nil, found.Managed, false); err != nil {
-						return err
-					}
+				if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s not found; remove these entries by hand if they exist elsewhere (or use --out): %s\n",
+						path, strings.Join(found.Managed, ", "))
+				} else if err != nil {
+					return err
+				} else if _, err := em.Write(path, nil, found.Managed, false); err != nil {
+					return err
 				}
+			}
+			if err := c.Remove(id); err != nil {
+				return err
 			}
 			if !cf.quiet {
 				fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", id)
