@@ -166,8 +166,9 @@ func (l *logSink) String() string {
 func captureLogs(t *testing.T) *logSink {
 	t.Helper()
 	sink := &logSink{}
+	// Info: backend stderr must be visible at the default daemon level.
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(sink, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewTextHandler(sink, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	return sink
 }

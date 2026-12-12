@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,5 +110,27 @@ func TestListenMustBeLoopback(t *testing.T) {
 		if _, err := Load(write(t, "listen = \""+a+"\"\n")); err != nil {
 			t.Errorf("%s: %v", a, err)
 		}
+	}
+}
+
+func TestLogLevel(t *testing.T) {
+	c, err := Load(filepath.Join(t.TempDir(), "nope.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LogLevel != "info" || c.SlogLevel() != slog.LevelInfo {
+		t.Errorf("default log_level %q (%v)", c.LogLevel, c.SlogLevel())
+	}
+	for in, want := range map[string]slog.Level{"debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn, "error": slog.LevelError} {
+		c, err := Load(write(t, `log_level = "`+in+`"`))
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if c.SlogLevel() != want {
+			t.Errorf("%s: level %v", in, c.SlogLevel())
+		}
+	}
+	if _, err := Load(write(t, `log_level = "verbose"`)); err == nil || !strings.Contains(err.Error(), "log_level") {
+		t.Fatalf("want log_level error, got %v", err)
 	}
 }

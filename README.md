@@ -55,6 +55,7 @@ The daemon reads `$XDG_CONFIG_HOME/keyhole/config.toml` (default `~/.config/keyh
 ```toml
 listen = "127.0.0.1:7317"       # loopback only: 127.0.0.0/8, ::1 or localhost
 prune_after = "720h"            # remove profiles unused this long
+log_level = "info"              # "debug", "info", "warn" or "error"
 
 [providers.keyring]
 enabled = true                  # default
@@ -237,6 +238,7 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 - Harness reports a connection timeout on first use: the approval dialog was still open. Answer it faster or raise Claude Code's MCP server startup timeout (e.g. `MCP_TIMEOUT=90000 claude`, milliseconds); for Codex raise `startup_timeout_sec`.
 - Port in use: another process holds `listen`. Change `listen` in the config and run `keyhole apply` again so the emitted URLs change.
 - A server is `denied` after repeated denials: run `keyhole approvals list`, then restart the daemon to reset the denial counters.
+- A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
 - Backend not found after a `PATH` change: run `keyhole service install` again.
 - 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`.
 

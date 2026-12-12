@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -15,6 +16,14 @@ import (
 // applyTesting is set only by integration builds (testing_integration.go); it
 // replaces the approver and providers according to the [testing] config.
 var applyTesting func(cfg config.Config, o *daemon.Overrides, log *slog.Logger)
+
+// installDaemonLogger makes a JSON logger at level the process default, so
+// every package that logs through slog's default logger emits JSON too.
+func installDaemonLogger(w io.Writer, level slog.Level) *slog.Logger {
+	log := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+	return log
+}
 
 func newDaemonCmd() *cobra.Command {
 	return &cobra.Command{
@@ -36,7 +45,7 @@ func newDaemonCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			log := slog.New(slog.NewJSONHandler(cmd.ErrOrStderr(), nil))
+			log := installDaemonLogger(cmd.ErrOrStderr(), cfg.SlogLevel())
 			o := daemon.Overrides{Logger: log}
 			if applyTesting != nil && cfg.Testing != nil {
 				applyTesting(cfg, &o, log)

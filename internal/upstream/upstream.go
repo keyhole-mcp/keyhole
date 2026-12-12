@@ -180,7 +180,7 @@ func command(r spec.Resolved, exe string) (*exec.Cmd, error) {
 }
 
 // stderrTransport wraps CommandTransport to route the child's stderr to slog
-// line by line. Stderr is an os.Pipe so that the read side sees EOF when the
+// line by line, at Info with the server name. Stderr is an os.Pipe so that the read side sees EOF when the
 // child exits and can flush a trailing unterminated line.
 type stderrTransport struct {
 	inner *mcp.CommandTransport
@@ -209,7 +209,7 @@ func logLines(r *os.File, log *slog.Logger) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), 64<<10)
 	for sc.Scan() {
-		log.Debug("stderr", "line", sc.Text())
+		log.Info("stderr", "line", sc.Text())
 	}
 	_, _ = io.Copy(io.Discard, r) // keep draining if a line exceeded the limit
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -40,6 +41,8 @@ type Config struct {
 	Timeouts   TimeoutsConfig  `toml:"timeouts"`
 	Approval   ApprovalConfig  `toml:"approval"`
 	PruneAfter Duration        `toml:"prune_after"`
+	// LogLevel is "debug", "info", "warn" or "error".
+	LogLevel string `toml:"log_level"`
 	// Testing is accepted only by integration builds; see testing_*.go.
 	Testing *TestingConfig `toml:"testing"`
 }
@@ -90,6 +93,7 @@ func defaults() Config {
 		},
 		Approval:   ApprovalConfig{Headless: "deny", MaxDenials: 3},
 		PruneAfter: Duration(720 * time.Hour),
+		LogLevel:   "info",
 	}
 }
 
@@ -143,6 +147,9 @@ func (c Config) validate() error {
 			return fmt.Errorf("%s must be > 0", d.key)
 		}
 	}
+	if _, ok := logLevels[c.LogLevel]; !ok {
+		return fmt.Errorf("log_level: must be \"debug\", \"info\", \"warn\" or \"error\", got %q", c.LogLevel)
+	}
 	if c.Approval.MaxDenials < 1 {
 		return errors.New("approval.max_denials: must be >= 1")
 	}
@@ -153,6 +160,21 @@ func (c Config) validate() error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	return nil
+}
+
+var logLevels = map[string]slog.Level{
+	"debug": slog.LevelDebug,
+	"info":  slog.LevelInfo,
+	"warn":  slog.LevelWarn,
+	"error": slog.LevelError,
+}
+
+// SlogLevel returns the slog level for LogLevel (Info if unset).
+func (c Config) SlogLevel() slog.Level {
+	if l, ok := logLevels[c.LogLevel]; ok {
+		return l
+	}
+	return slog.LevelInfo
 }
 
 // ValidateListen requires host:port with host "localhost" or a loopback IP
