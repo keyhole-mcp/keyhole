@@ -123,8 +123,8 @@ service_account_token_keyring_account = "op-service-account"
 Check a reference without starting a server: `keyhole secret test '${op://Private/GitHub/token}'`.
 
 1Password asks to authorize the keyhole daemon process for the account. That authorization ends after 10 minutes of inactivity or when 1Password locks, and a restarted daemon is a new process that asks again. keyhole caches resolved values in memory for `timeouts.secret_cache` (default `5m`), so repeat lookups within that time do not contact 1Password.
- If you deny 1Password's own authorization prompt, keyhole does not ask again within that request; the next connection asks again.
-If the 1Password app is not running, locked, or restarted, only the servers that need a 1Password reference fail, with an error naming the reference. The next connection tries again with a new 1Password client; the daemon needs no restart.
+
+If the 1Password app is not running, locked, or restarted, only the servers that need a 1Password reference fail, with an error naming the reference. The next connection tries again with a new 1Password client; the daemon needs no restart. If you deny 1Password's own authorization prompt, keyhole does not ask again within that request; the next connection asks again.
 
 ## keyhole.json
 
