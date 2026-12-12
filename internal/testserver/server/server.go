@@ -3,8 +3,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -65,10 +68,12 @@ func serverOptions() *mcp.ServerOptions {
 	return &mcp.ServerOptions{SupportedProtocolVersions: vs}
 }
 
-// New returns a server with tools echo_env, ask_user, ask_user_push, slow, crash and
-// add_tool, prompt greet and resource test://hello.
+// New returns a server with tools echo_env, argv0, cwd, ask_user, ask_twice,
+// ask_user_push, slow, cancelled, client_caps, crash and add_tool, prompt
+// greet and confirm, and resource test://hello.
 func New() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "keyhole-testserver", Version: "0"}, serverOptions())
+	var cancelled atomic.Int32 // slow calls that observed ctx.Done
 
 	mcp.AddTool(s, &mcp.Tool{Name: "echo_env", Description: "return an environment variable"},
 		func(_ context.Context, _ *mcp.CallToolRequest, in echoEnvIn) (*mcp.CallToolResult, any, error) {
@@ -99,6 +104,46 @@ func New() *mcp.Server {
 			}, nil, nil
 		})
 
+	// ask_twice: two input-request rounds in one call; the request state
+	// carries the first answer into the second round.
+	mcp.AddTool(s, &mcp.Tool{Name: "ask_twice", Description: "elicit two answers in sequence"},
+		func(_ context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			p := req.Params
+			if r, ok := p.InputResponses["q2"].(*mcp.ElicitResult); ok && strings.HasPrefix(p.RequestState, "2:") {
+				return text(strings.TrimPrefix(p.RequestState, "2:") + "," + answerText(r)), nil, nil
+			}
+			if r, ok := p.InputResponses["q1"].(*mcp.ElicitResult); ok && p.RequestState == "1" {
+				return &mcp.CallToolResult{
+					InputRequests: mcp.InputRequestMap{"q2": elicitParams("second?")},
+					RequestState:  "2:" + answerText(r),
+				}, nil, nil
+			}
+			return &mcp.CallToolResult{
+				InputRequests: mcp.InputRequestMap{"q1": elicitParams("first?")},
+				RequestState:  "1",
+			}, nil, nil
+		})
+
+	// client_caps reports which client capabilities the caller advertised.
+	mcp.AddTool(s, &mcp.Tool{Name: "client_caps", Description: "report the caller's client capabilities"},
+		func(_ context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			c := req.ClientCapabilities()
+			if c == nil {
+				c = &mcp.ClientCapabilities{}
+			}
+			b, err := json.Marshal(map[string]bool{
+				"roots":       c.RootsV2 != nil,
+				"sampling":    c.Sampling != nil,
+				"elicitation": c.Elicitation != nil,
+			})
+			return text(string(b)), nil, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "cancelled", Description: "count slow calls that saw cancellation"},
+		func(context.Context, *mcp.CallToolRequest, empty) (*mcp.CallToolResult, any, error) {
+			return text(fmt.Sprint(cancelled.Load())), nil, nil
+		})
+
 	// ask_user_push: legacy style; valid only on sessions at or below 2025-11-25.
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_user_push", Description: "elicit an answer via a pushed request"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in askUserIn) (*mcp.CallToolResult, any, error) {
@@ -116,6 +161,7 @@ func New() *mcp.Server {
 			for i := 1; i <= steps; i++ {
 				select {
 				case <-ctx.Done():
+					cancelled.Add(1)
 					return nil, nil, ctx.Err()
 				case <-time.After(time.Duration(in.Ms) * time.Millisecond / steps):
 				}
@@ -148,6 +194,20 @@ func New() *mcp.Server {
 			return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{{
 				Role:    "user",
 				Content: &mcp.TextContent{Text: fmt.Sprintf("Hello, %s!", req.Params.Arguments["name"])},
+			}}}, nil
+		})
+
+	s.AddPrompt(&mcp.Prompt{Name: "confirm", Description: "elicit a confirmation"},
+		func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+			r, ok := req.Params.InputResponses["c"].(*mcp.ElicitResult)
+			if !ok {
+				return &mcp.GetPromptResult{
+					InputRequests: mcp.InputRequestMap{"c": elicitParams("confirm?")},
+					RequestState:  "confirm",
+				}, nil
+			}
+			return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{{
+				Role: "user", Content: &mcp.TextContent{Text: "confirmed: " + answerText(r)},
 			}}}, nil
 		})
 

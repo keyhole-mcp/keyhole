@@ -39,6 +39,9 @@ type Handlers struct {
 // command is looked up on PATH. Ignored for http.
 func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Handlers) (*mcp.ClientSession, error) {
 	opts := &mcp.ClientOptions{
+		// No roots and no sampling: keyhole does not proxy them. Elicitation
+		// is added by the SDK because a handler is set.
+		Capabilities:                &mcp.ClientCapabilities{},
 		ElicitationHandler:          h.Elicit,
 		ProgressNotificationHandler: h.Progress,
 	}
