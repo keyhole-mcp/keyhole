@@ -3,6 +3,7 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,8 +51,18 @@ func TestLinuxRuntimeDirMissing(t *testing.T) {
 }
 
 func TestEnsureMode(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "a", "b")
+	parent := filepath.Join(t.TempDir(), "a")
+	dir := filepath.Join(parent, "b")
 	if err := Ensure(dir); err != nil {
 		t.Fatal(err)
+	}
+	for _, d := range []string{parent, dir} {
+		fi, err := os.Stat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != 0o700 {
+			t.Errorf("%s mode %o want 700", d, got)
+		}
 	}
 }
