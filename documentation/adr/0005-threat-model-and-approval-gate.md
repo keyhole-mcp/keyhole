@@ -13,7 +13,14 @@ keyhole must keep secrets out of files and git, and must not become a secret ora
 - Stdio executables are pinned: the approval key is profile, server, spec hash and the executable's sha256. Launchers and interpreters (npx, node, python, sh, ...) cannot be pinned and trigger an explicit warning.
 - Only an explicit Deny counts toward the rate limit: after 3 denials of the same key the gate answers `ErrAutoDenied` without asking. Timeouts and a missing GUI are not denials.
 - Without a GUI, `approval.headless = "deny"` (default) refuses; `"cli"` queues requests until approved from the command line.
-- Concurrent requests for the same key share one dialog.
+- Denials are also counted per profile and server across spec variants; at the limit every spec of that pair is auto-denied until `Revoke`. Only one dialog is visible at a time, and concurrent requests for the same key share one dialog.
+- The dialog shows every field that decides where secrets go (url, env, headers, envFrom, executable and its symlink target) and warns about env names that change what code runs (PATH, LD_*, NODE_OPTIONS, ...). Only printable characters are shown, so separators and blank fillers cannot forge lines. The default button is Deny: zenity uses `--default-cancel`; kdialog has no such option, so with kdialog the default button is the toolkit's (residual risk: an accidental Enter may approve).
+
+## Limits
+
+- `headless = "cli"` gives no protection against an unsandboxed agent: the agent can run the same CLI command to approve its own request. It exists for headless hosts where no human-facing dialog is possible.
+- `Revoke` through the control socket resets denial counters; any same-UID caller can do it, so the rate limit only slows opportunistic abuse.
+- The executable is hashed and later executed in separate steps. The backend must exec `Request.Executable` (the hashed, symlink-resolved path); a same-UID attacker can still swap the file between hashing and exec.
 
 ## Consequences
 
