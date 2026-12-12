@@ -12,10 +12,10 @@ Agents run sandboxed only sometimes, so the guarantees come in two tiers.
 
 | Tier | Guarantee |
 | --- | --- |
-| Without a sandbox | No secret is written to any file, to git or to a backup. A secret is resolved only for a server spec you approved in a native dialog (any change to the spec asks again). The generated harness file holds no secret. With 1Password, other processes cannot read the vault without 1Password's per-app authorization prompt. |
+| Without a sandbox | keyhole never writes secrets to disk, so none reaches a file, git or a backup. A secret is resolved only for a server spec you approved in a native dialog (any change to the spec asks again). The generated harness file holds no secret. With 1Password, other processes cannot read the vault without 1Password's per-app authorization prompt. |
 | Only with a sandbox | The backend's environment is hidden from `/proc/<pid>/environ` and `ps`. Keyring items cannot be read with `secret-tool` or `security`. The daemon binary, service unit and state files cannot be tampered with. |
 
-A determined, unsandboxed process running as your user can defeat any user-space daemon; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
+The OS may still page process memory to swap or write core dumps; disable core dumps or use encrypted swap if that matters. A determined, unsandboxed process running as your user can defeat any user-space daemon; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
 
 ## Install
 
@@ -199,7 +199,7 @@ keyhole apply
 claude
 ```
 
-`apply` writes `.mcp.json` (`{"type": "http", "url": ..., "headers": {"Authorization": ...}}` per server) and gitignores it. Claude Code asks you to trust project MCP servers on first use. The first connection waits for you to answer the approval dialog, so raise Claude Code's startup timeout to cover it, for example `MCP_TIMEOUT=90000 claude` (milliseconds).
+`apply` writes `.mcp.json` (`{"type": "http", "url": ..., "headers": {"Authorization": ...}}` per server) and gitignores it. Claude Code asks you to trust project MCP servers on first use. The first connection waits for you to answer the approval dialog, so raise Claude Code's MCP server startup timeout to cover it, e.g. `MCP_TIMEOUT=90000 claude` (milliseconds).
 
 ### Codex
 
@@ -234,7 +234,7 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 
 - `keyhole daemon is not running`: start it with `keyhole service install` (or `keyhole daemon` in a terminal). Check `systemctl --user status keyhole` (Linux) or `~/Library/Logs/keyhole.log` (macOS).
 - No approval dialog and a "no GUI" error: the daemon has no `DISPLAY` or `WAYLAND_DISPLAY`. Run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`, then `systemctl --user restart keyhole`. Install `zenity` or `kdialog` if neither exists. On a headless machine use `approval.headless = "cli"`.
-- Harness reports a connection timeout on first use: the approval dialog was still open. Answer it faster or raise `MCP_TIMEOUT` / `startup_timeout_sec`.
+- Harness reports a connection timeout on first use: the approval dialog was still open. Answer it faster or raise Claude Code's MCP server startup timeout (e.g. `MCP_TIMEOUT=90000 claude`, milliseconds); for Codex raise `startup_timeout_sec`.
 - Port in use: another process holds `listen`. Change `listen` in the config and run `keyhole apply` again so the emitted URLs change.
 - A server is `denied` after repeated denials: run `keyhole approvals list`, then restart the daemon to reset the denial counters.
 - Backend not found after a `PATH` change: run `keyhole service install` again.

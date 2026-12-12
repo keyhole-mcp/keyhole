@@ -111,7 +111,7 @@ sequenceDiagram
   E-->>H: tool result
 ```
 
-The SDK server fulfils the same flow for clients of the older protocol generation, so there is one code path. A client without the elicitation capability gets a decline. When several calls are in flight on one backend the elicitation is declined and a warning is logged, because it cannot be attributed. Parked calls expire after the elicitation timeout. Roots and sampling are not advertised to backends.
+The SDK server fulfils the same flow for clients of the older protocol generation. A client without the elicitation capability gets a decline. When several calls are in flight on one backend the elicitation is declined and a warning is logged, because it cannot be attributed. Parked calls expire after the elicitation timeout. Roots and sampling are not advertised to backends.
 
 ## Secret flow
 
@@ -124,7 +124,7 @@ flowchart LR
   H --> U[HTTP backend request]
 ```
 
-Plaintext exists only in the provider's own code, the in-memory resolver cache, child environment assembly (and thus the backend process) and the HTTP header injection transport. Every value is a `secrets.Value` that prints as `[REDACTED]`; errors and logs never contain values, and upstream errors that could embed a secret-bearing URL are sanitized. Secrets are resolved at backend spawn, so a rotated secret takes effect on the next spawn. Approvals live in memory only, so nothing on disk can forge one.
+Plaintext exists only in the provider's own code, the in-memory resolver cache, child environment assembly (and thus the backend process) and the HTTP header injection transport. Every value is a `secrets.Value` that prints as `[REDACTED]`; errors and logs never contain values, and upstream errors that could embed a secret-bearing URL are sanitized. Secrets are resolved at backend spawn; a rotated secret takes effect on the next spawn. Approvals live in memory only.
 
 ## State on disk
 
@@ -136,7 +136,7 @@ Plaintext exists only in the provider's own code, the in-memory resolver cache, 
 | Project | `keyhole.json` (committed) and the generated harness file (gitignored; localhost URLs and the endpoint token only). |
 | Service files | systemd user unit or launchd plist holding the executable path and `PATH`. |
 
-Approvals, resolved secrets and backend state are never persisted.
+keyhole never writes approvals, resolved secrets or backend state to disk. The OS may still page process memory to swap or write core dumps; disable core dumps or use encrypted swap if that matters.
 
 ## Components
 - `cmd/keyhole`: single binary with a cobra root command (`--version`); subcommands are added as one file each.
