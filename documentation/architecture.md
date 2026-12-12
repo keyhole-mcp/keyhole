@@ -184,4 +184,6 @@ Without a sandbox: no secrets in any file; secrets are resolved only for user-ap
 
 Only with a sandbox: backend env hidden from `/proc/<pid>/environ`; keyring items unreadable via `secret-tool`/`security`; daemon binary, unit and state files protected from tampering. A determined same-UID, unsandboxed attacker can defeat any user-space daemon.
 
+The sandbox tier also requires the sandbox to deny the agent the control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories. The approval gate covers only specs with secret references, so any process that reaches the socket can apply a reference-free spec and make the daemon spawn its command outside the sandbox without a dialog; with `approval.headless = "cli"` it can also approve pending requests. The peer-uid check limits the socket to the daemon's user, not to a trusted process of that user.
+
 The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other projects and processes from cross-calling. The data plane binds loopback only and checks Host and Origin against DNS rebinding.

@@ -15,6 +15,8 @@ Agents run sandboxed only sometimes, so the guarantees come in two tiers.
 | Without a sandbox | keyhole never writes secrets to disk, so none reaches a file, git or a backup. A secret is resolved only for a server spec you approved in a native dialog (any change to the spec asks again). The generated harness file holds no secret. With 1Password, other processes cannot read the vault without 1Password's per-app authorization prompt. |
 | Only with a sandbox | The backend's environment is hidden from `/proc/<pid>/environ` and `ps`. Keyring items cannot be read with `secret-tool` or `security`. The daemon binary, service unit and state files cannot be tampered with. |
 
+The sandbox tier holds only if the sandbox also denies the agent the control socket, `$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux and `~/Library/Application Support/keyhole/control.sock` on macOS, and keyhole's config and state directories. Anything that can reach the socket can register a server spec and make the daemon spawn its command outside the sandbox: a spec without secret references runs without an approval dialog, and with `approval.headless = "cli"` any process of your user that reaches the socket can approve pending requests. The loopback data plane only needs the endpoint URL and token from the harness file.
+
 The OS may still page process memory to swap or write core dumps; disable core dumps or use encrypted swap if that matters. A determined, unsandboxed process running as your user can defeat any user-space daemon; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
 
 ## Install
@@ -135,7 +137,7 @@ A `keyhole.json` in the project root lists the MCP servers. Commit it; it holds 
       "command": "npx",
       "args": ["-y", "some-db-mcp"],
       "env": { "DB_PASSWORD": "${keyring:db-password}" },
-      "cwd": "tools",
+      "cwd": "/tmp",
       "shared": true
     },
     "docs": {
@@ -155,7 +157,7 @@ A `keyhole.json` in the project root lists the MCP servers. Commit it; it holds 
 | `env` | Environment of the child. Overrides `envFrom`. |
 | `envFrom` | List of `op-env:<environment>` entries; imports a whole 1Password Environment. Applied in order, later entries win. |
 | `cwd` | Working directory; relative paths are relative to the project. Default: the project directory. |
-| `shared` | Share one backend across all projects whose resolved spec is identical. Default: one backend per project and server. |
+| `shared` | Share one backend across all projects whose resolved spec (command, args, env, cwd, url, headers) and executable are identical. The default and relative `cwd` resolve per project, so a shared server needs an absolute `cwd`. Default: one backend per project and server. |
 
 References:
 
@@ -229,7 +231,7 @@ A server spec that references secrets must be approved before the daemon resolve
 
 Approval is keyed by profile, server, spec hash and executable hash, so a changed spec or a changed binary asks again. Approvals are held in daemon memory only: after a restart or new login each server is approved again (at `apply`, or at the first connection for stored profiles). The dialog waits `timeouts.approval`. After `approval.max_denials` denials (default 3) of the same spec, or of the same project and server, further requests are denied without a dialog. `keyhole approvals list` shows what is approved and pending; `keyhole approvals revoke <server>` withdraws an approval and stops that backend.
 
-Without a display (SSH, headless) requests are denied. Set `approval.headless = "cli"` to queue them instead and answer from a terminal: `keyhole approvals list` shows the pending ids, then `keyhole approve <id>` or `keyhole deny <id>`. That mode gives no protection against an unsandboxed agent, which can run the same command.
+Without a display (SSH, headless) requests are denied. Set `approval.headless = "cli"` to queue them instead and answer from a terminal: `keyhole approvals list` shows the pending ids, then `keyhole approve <id>` or `keyhole deny <id>`. `keyhole apply` blocks while its request waits, so answer from a second terminal within `timeouts.approval`; an unanswered request is denied. That mode gives no protection against an unsandboxed agent, which can run the same command.
 
 ## Troubleshooting
 
@@ -237,7 +239,7 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 - No approval dialog and a "no GUI" error: the daemon has no `DISPLAY` or `WAYLAND_DISPLAY`. Run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`, then `systemctl --user restart keyhole`. Install `zenity` or `kdialog` if neither exists. On a headless machine use `approval.headless = "cli"`.
 - Harness reports a connection timeout on first use: the approval dialog was still open. Answer it faster or raise Claude Code's MCP server startup timeout (e.g. `MCP_TIMEOUT=90000 claude`, milliseconds); for Codex raise `startup_timeout_sec`.
 - Port in use: another process holds `listen`. Change `listen` in the config and run `keyhole apply` again so the emitted URLs change.
-- A server is `denied` after repeated denials: run `keyhole approvals list`, then restart the daemon to reset the denial counters.
+- A server is `denied` after repeated denials: run `keyhole approvals revoke <server>` in the project to reset its denial counters, then `keyhole apply` to ask again.
 - A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
 - Backend not found after a `PATH` change: run `keyhole service install` again.
 - 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`.
