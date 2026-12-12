@@ -34,7 +34,9 @@ func write(t *testing.T, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), ".codex", "config.toml")
 	if content != "" {
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -209,7 +211,9 @@ func TestGolden(t *testing.T) {
 	got, _ := os.ReadFile(p)
 	golden := filepath.Join("testdata", "merged.golden.toml")
 	if *update {
-		os.WriteFile(golden, got, 0o644)
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	want, err := os.ReadFile(golden)
 	if err != nil {

@@ -175,7 +175,7 @@ func TestStaleSocketReplaced(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := net.Listen("unix", p)
+	stale, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestClientDaemonDown(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := net.Listen("unix", p)
+	stale, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func rawDo(t *testing.T, p, method, path, body string) (int, string) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", p)
 		},
 	}}
-	req, err := http.NewRequest(method, "http://keyhole"+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://keyhole"+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func rawDo(t *testing.T, p, method, path, body string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
 }

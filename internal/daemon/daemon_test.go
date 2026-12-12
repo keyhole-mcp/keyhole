@@ -178,7 +178,7 @@ func callEnv(t *testing.T, st control.ServerStatus, name string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "echo_env", Arguments: map[string]any{"name": name}})
 	if err != nil {
 		return "", err
@@ -264,7 +264,7 @@ func rawDo(t *testing.T, sock, method, path, body string) (int, string) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		},
 	}}
-	req, err := http.NewRequest(method, "http://keyhole"+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://keyhole"+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func rawDo(t *testing.T, sock, method, path, body string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
 }
@@ -346,11 +346,11 @@ func TestApproveForbiddenUnlessCLIMode(t *testing.T) {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().String()
 }
 

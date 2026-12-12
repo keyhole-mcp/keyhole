@@ -136,7 +136,7 @@ func listenUID(sockPath string, uid int) (net.Listener, error) {
 		if fi.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("control socket %s exists and is not a socket; remove it", sockPath)
 		}
-		if c, err := net.DialTimeout("unix", sockPath, time.Second); err == nil {
+		if c, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "unix", sockPath); err == nil {
 			_ = c.Close()
 			return nil, fmt.Errorf("another keyhole daemon is already running on %s", sockPath)
 		}
@@ -144,7 +144,7 @@ func listenUID(sockPath string, uid int) (net.Listener, error) {
 			return nil, fmt.Errorf("remove stale control socket: %w", err)
 		}
 	}
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", sockPath)
 	if err != nil {
 		return nil, fmt.Errorf("control socket: %w", err)
 	}

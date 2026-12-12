@@ -1,4 +1,6 @@
 VERSION ?= dev
+# Keep in sync with the golangci-lint version in .github/workflows/ci.yml.
+GOLANGCI_LINT_VERSION := v2.16.0
 LDFLAGS := -X github.com/mahe-fi/keyhole/internal/version.Version=$(VERSION)
 
 .PHONY: setup build test test-integration lint fmt hooks-test release-snapshot
@@ -16,7 +18,7 @@ test-integration:
 	go test -race -tags integration ./...
 
 lint:
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest run
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
 fmt:
 	gofmt -w .

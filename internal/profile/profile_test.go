@@ -55,7 +55,9 @@ func TestProfileIDSymlinkAndSpaces(t *testing.T) {
 
 func TestProfileIDLongBasename(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), strings.Repeat("A", 80))
-	os.Mkdir(dir, 0o700)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	id, err := ID(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +120,9 @@ func TestStoreRoundTripAndPerms(t *testing.T) {
 
 func TestOpenCorruptFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profiles.json")
-	os.WriteFile(path, []byte("{nope"), 0o600)
+	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Open(path); err == nil {
 		t.Fatal("want error")
 	}
@@ -129,7 +133,9 @@ func TestOpenCorruptFails(t *testing.T) {
 
 func TestGetListReturnCopies(t *testing.T) {
 	s, _ := Open(filepath.Join(t.TempDir(), "p.json"))
-	s.Put(sample())
+	if err := s.Put(sample()); err != nil {
+		t.Fatal(err)
+	}
 	g, _ := s.Get("p-12345678")
 	g.Managed[0] = "zzz"
 	g.Spec.MCPServers["a"] = spec.Server{Command: "evil"}
@@ -143,7 +149,9 @@ func TestGetListReturnCopies(t *testing.T) {
 	}
 	// Put must copy too.
 	p := sample()
-	s.Put(p)
+	if err := s.Put(p); err != nil {
+		t.Fatal(err)
+	}
 	p.Managed[0] = "q"
 	p.Spec.MCPServers["a"].Env["K"] = "q"
 	g3, _ := s.Get("p-12345678")
@@ -155,7 +163,9 @@ func TestGetListReturnCopies(t *testing.T) {
 func TestTouchThrottleAndFlush(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "p.json")
 	s, _ := Open(path)
-	s.Put(sample())
+	if err := s.Put(sample()); err != nil {
+		t.Fatal(err)
+	}
 	base := time.Unix(1000, 0).UTC()
 	now := base
 	s.now = func() time.Time { return now }
@@ -168,7 +178,9 @@ func TestTouchThrottleAndFlush(t *testing.T) {
 	}
 	// The fake clock is behind the real-time save done by Put, so this touch is
 	// not persisted by the throttle; Flush persists it.
-	s.Flush()
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	if !read().LastUsed.Equal(base) {
 		t.Fatalf("flush did not persist: %v", read().LastUsed)
 	}
@@ -252,7 +264,7 @@ func TestPutDeleteFailureLeavesStateUnchanged(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer func() { _ = os.Chmod(dir, 0o700) }()
 	changed := sample()
 	changed.Harness = "other"
 	if err := s.Put(changed); err == nil {
@@ -272,7 +284,9 @@ func TestPutDeleteFailureLeavesStateUnchanged(t *testing.T) {
 	if l := s.List(); len(l) != 1 {
 		t.Fatalf("list %d", len(l))
 	}
-	os.Chmod(dir, 0o700)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 {
 		t.Fatalf("leftover files: %v", ents)
@@ -316,7 +330,9 @@ func TestPrunableZeroLastUsed(t *testing.T) {
 
 func TestProfileIDInvalidBasename(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ü ü")
-	os.Mkdir(dir, 0o700)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	id, err := ID(dir)
 	if err != nil || !regexp.MustCompile(`^----[0-9a-f]{8}$`).MatchString(id) {
 		t.Fatalf("id %q err %v", id, err)

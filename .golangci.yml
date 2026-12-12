@@ -8,6 +8,14 @@ linters:
     - misspell
     - bodyclose
     - noctx
+  settings:
+    errcheck:
+      exclude-functions:
+        # CLI output to the user's terminal: a failed write there has no
+        # better handling than the next write failing too.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
 formatters:
   enable:
     - gofmt

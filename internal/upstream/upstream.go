@@ -205,7 +205,7 @@ func (t *stderrTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 }
 
 func logLines(r *os.File, log *slog.Logger) {
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), 64<<10)
 	for sc.Scan() {

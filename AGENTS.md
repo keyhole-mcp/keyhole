@@ -51,7 +51,7 @@ Update this section whenever a package or directory is added or removed.
 - `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
 - `make test`: `go test -race ./...`.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
-- `make lint`: golangci-lint.
+- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync).
 - `make fmt`: gofmt the tree.
 - `make hooks-test`: test the commit-msg hook.
 - `make release-snapshot`: build and package a host-platform release archive (`scripts/build-release.sh`).
@@ -102,7 +102,7 @@ Update this section whenever a package or directory is added or removed.
 
 ## Definition of done
 
-- Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet` and gofmt clean.
+- Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet`, gofmt and `make lint` clean.
 - No secrets in code, logs or tests.
 - Docs updated per the rules above.
 - Final message lists which docs were touched, or says why none apply.

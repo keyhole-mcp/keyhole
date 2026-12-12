@@ -11,7 +11,7 @@ import (
 // A process that exits before it is ready must produce an error promptly and
 // must not hang the cleanup.
 func TestWaitReadyReturnsWhenProcessExitsEarly(t *testing.T) {
-	p, err := startProc(exec.Command("sh", "-c", "exit 3"))
+	p, err := startProc(exec.CommandContext(t.Context(), "sh", "-c", "exit 3"))
 	if err != nil {
 		t.Fatal(err)
 	}

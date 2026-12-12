@@ -111,7 +111,7 @@ func TestStdioLookPathFallbackAndArgv0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	if got := callText(t, cs, "argv0", nil); got != filepath.Base(exe) {
 		t.Fatalf("argv0 = %q", got)
 	}
@@ -124,7 +124,7 @@ func TestStdioArgv0StaysCommandWhenExeGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	if got := callText(t, cs, "argv0", nil); got != "my-command" {
 		t.Fatalf("argv0 = %q", got)
 	}
@@ -138,7 +138,7 @@ func TestStdioCwd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	want, _ := filepath.EvalSymlinks(dir)
 	got, _ := filepath.EvalSymlinks(callText(t, cs, "cwd", nil))
 	if got != want {
@@ -240,12 +240,12 @@ func TestConnectFailureReapsChild(t *testing.T) {
 }
 
 func TestHTTPConnectErrorDoesNotLeakURL(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	addr := ln.Addr().String()
-	ln.Close()
+	_ = ln.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err = upstream.Connect(ctx, "web", spec.Resolved{
@@ -302,7 +302,7 @@ func TestHTTPHeadersInjected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	if _, err := cs.ListTools(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}

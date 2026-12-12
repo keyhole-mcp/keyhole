@@ -4,6 +4,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -36,14 +37,14 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.Runner == nil {
 		o.Runner = func(name string, args ...string) error {
-			out, err := exec.Command(name, args...).CombinedOutput()
+			out, err := exec.CommandContext(context.Background(), name, args...).CombinedOutput()
 			return cmdError(name, args, out, err)
 		}
 	}
 	if o.Output == nil {
 		o.Output = func(name string, args ...string) ([]byte, error) {
 			var stderr bytes.Buffer
-			cmd := exec.Command(name, args...)
+			cmd := exec.CommandContext(context.Background(), name, args...)
 			cmd.Stderr = &stderr
 			out, err := cmd.Output()
 			return out, cmdError(name, args, stderr.Bytes(), err)

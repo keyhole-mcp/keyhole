@@ -60,7 +60,7 @@ func buildKeyhole(t *testing.T) string {
 			return
 		}
 		binPath = filepath.Join(dir, "keyhole")
-		cmd := exec.Command(goBin(), "build", "-tags", "integration", "-o", binPath, "./cmd/keyhole")
+		cmd := exec.CommandContext(context.Background(), goBin(), "build", "-tags", "integration", "-o", binPath, "./cmd/keyhole")
 		cmd.Dir = moduleRoot()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("%w: %s", err, out)
@@ -156,11 +156,11 @@ func newLayout(t *testing.T, root string) layout {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
 }
 
@@ -208,7 +208,7 @@ t = %q
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -254,13 +254,13 @@ func (p *proc) kill() {
 func (p *proc) waitReady(sock string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		if c, err := net.Dial("unix", sock); err == nil {
+		if c, err := (&net.Dialer{}).DialContext(context.Background(), "unix", sock); err == nil {
 			_ = c.Close()
 			return nil
 		}
 		select {
 		case <-p.exited:
-			return fmt.Errorf("process exited early: %v", p.exitErr)
+			return fmt.Errorf("process exited early: %w", p.exitErr)
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -272,7 +272,7 @@ func (p *proc) waitReady(sock string, timeout time.Duration) error {
 
 func (r *rig) startDaemon(sock string) {
 	r.t.Helper()
-	cmd := exec.Command(r.bin, "daemon")
+	cmd := exec.Command(r.bin, "daemon") //nolint:noctx // lifetime is managed by proc and stop
 	cmd.Env = r.env
 	cmd.Stderr = r.logs
 	p, err := startProc(cmd)
@@ -289,7 +289,7 @@ func (r *rig) startDaemon(sock string) {
 // keyhole runs a client command in the project and returns its output.
 func (r *rig) keyhole(args ...string) string {
 	r.t.Helper()
-	cmd := exec.Command(r.bin, args...)
+	cmd := exec.CommandContext(r.t.Context(), r.bin, args...)
 	cmd.Env = r.env
 	cmd.Dir = r.project
 	out, err := cmd.CombinedOutput()
@@ -340,7 +340,7 @@ func callEchoEnv(t *testing.T, ep endpoint) string {
 	if err != nil {
 		t.Fatalf("connect %s: %v", ep.url, err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "echo_env", Arguments: map[string]any{"name": "TOKEN"}})
 	if err != nil {
 		t.Fatal(err)

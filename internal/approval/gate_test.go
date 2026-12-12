@@ -295,7 +295,7 @@ func TestDialogText(t *testing.T) {
 }
 
 func TestDialogTextSanitizesAndTruncates(t *testing.T) {
-	args := []string{"a\x1b[31m\nFAKE LINE\r‮", strings.Repeat("x", 500)}
+	args := []string{"a\x1b[31m\nFAKE LINE\r\u202e", strings.Repeat("x", 500)}
 	for i := 0; i < 30; i++ {
 		args = append(args, "z")
 	}

@@ -4,6 +4,7 @@ package approval
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 )
@@ -31,4 +32,24 @@ func pickLinuxDialog(getenv func(string) string, lookPath func(string) (string, 
 		}
 	}
 	return "", "", ErrNoGUI
+}
+
+// runDialog runs a dialog command; exit codes in denyCodes mean deny, 0 allow.
+func runDialog(ctx context.Context, name string, args []string, denyCodes ...int) (bool, error) {
+	err := exec.CommandContext(ctx, name, args...).Run()
+	if err == nil {
+		return true, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		for _, c := range denyCodes {
+			if ee.ExitCode() == c {
+				return false, nil
+			}
+		}
+	}
+	return false, err
 }

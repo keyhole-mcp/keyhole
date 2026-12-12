@@ -9,10 +9,10 @@ import (
 
 const redacted = "[REDACTED]"
 
-// Value holds a secret behind a pointer so reflection-based printing of
-// unexported fields shows an address, never the plaintext.
 // Value holds a secret. Every formatting path prints [REDACTED]; Reveal is the
-// only plaintext accessor.
+// only plaintext accessor. The plaintext sits behind a pointer so that
+// reflection-based printing of unexported fields shows an address, never the
+// plaintext.
 type Value struct{ p *string }
 
 // NewValue wraps a plaintext secret.

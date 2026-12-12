@@ -131,9 +131,11 @@ func New() *mcp.Server {
 			if c == nil {
 				c = &mcp.ClientCapabilities{}
 			}
+			// Roots and sampling are deprecated; tests assert keyhole does
+			// not advertise them.
 			b, err := json.Marshal(map[string]bool{
-				"roots":       c.RootsV2 != nil,
-				"sampling":    c.Sampling != nil,
+				"roots":       c.RootsV2 != nil,  //nolint:staticcheck // see above
+				"sampling":    c.Sampling != nil, //nolint:staticcheck // see above
 				"elicitation": c.Elicitation != nil,
 			})
 			return text(string(b)), nil, err

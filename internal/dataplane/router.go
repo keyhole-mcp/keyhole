@@ -144,7 +144,7 @@ func Listen(addr string) (net.Listener, error) {
 	if err := config.ValidateListen(addr); err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
 			return nil, inUseError{addr}

@@ -85,7 +85,9 @@ func TestGitignoreAppendOnce(t *testing.T) {
 func TestGitignoreExistingForms(t *testing.T) {
 	for _, line := range []string{".mcp.json", "/.mcp.json", "  /.mcp.json  "} {
 		dir := t.TempDir()
-		os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# c\n"+line+"\n"), 0o644)
+		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# c\n"+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		changed, err := harness.EnsureGitignored(dir, ".mcp.json")
 		if err != nil || changed {
 			t.Fatalf("%q: changed=%v err=%v", line, changed, err)
@@ -93,7 +95,9 @@ func TestGitignoreExistingForms(t *testing.T) {
 	}
 	// A comment mentioning the path does not count.
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# .mcp.json\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("# .mcp.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if changed, _ := harness.EnsureGitignored(dir, ".mcp.json"); !changed {
 		t.Fatal("comment must not match")
 	}
@@ -121,14 +125,16 @@ func TestTrackedWarning(t *testing.T) {
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
 	run("init", "-q")
-	os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{}"), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	run("add", ".mcp.json")
 	_, err := harness.EnsureGitignored(dir, ".mcp.json")
 	if !errors.Is(err, harness.ErrTracked) {
@@ -147,7 +153,7 @@ func TestNotARepoSkipsTrackedCheck(t *testing.T) {
 
 func initRepo(t *testing.T, dir string) {
 	t.Helper()
-	cmd := exec.Command("git", "-C", dir, "init", "-q")
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "init", "-q")
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
@@ -160,7 +166,9 @@ func TestGitignoreNegationIsNotIgnored(t *testing.T) {
 	}
 	dir := t.TempDir()
 	initRepo(t, dir)
-	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n!/.mcp.json\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n!/.mcp.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	changed, err := harness.EnsureGitignored(dir, ".mcp.json")
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
@@ -194,8 +202,12 @@ func TestGitMissingSkips(t *testing.T) {
 func TestWriteFileAtomicFollowsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real", "t.json")
-	os.MkdirAll(filepath.Dir(target), 0o755)
-	os.WriteFile(target, []byte("old"), 0o600)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(dir, "link.json")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
@@ -217,9 +229,13 @@ func TestTrackedAndIgnoredDoesNotAppend(t *testing.T) {
 	}
 	dir := t.TempDir()
 	initRepo(t, dir)
-	os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{}"), 0o600)
-	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n"), 0o644)
-	cmd := exec.Command("git", "-C", dir, "add", "-f", ".mcp.json")
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "add", "-f", ".mcp.json")
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)

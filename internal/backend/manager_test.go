@@ -511,7 +511,7 @@ func TestBackendFormattingLeaksNoSecrets(t *testing.T) {
 	}
 	var buf strings.Builder
 	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "b", b, "any", slog.AnyValue(b))
-	j, _ := json.Marshal(b)
+	j, _ := json.Marshal(b) //nolint:staticcheck // SA9005: asserts that marshaling leaks nothing
 	for _, out := range []string{
 		fmt.Sprintf("%v", b), fmt.Sprintf("%+v", b), fmt.Sprintf("%#v", b), buf.String(), string(j),
 	} {
@@ -553,7 +553,7 @@ func TestAcquireRacingCloseReturnsErrClosed(t *testing.T) {
 	e := newEnv(t, time.Minute)
 	e.m.SetAfterSlot(func() { e.m.Close() })
 	_, err := e.m.Acquire(context.Background(), e.def("p1", "s", false), backend.Listener{})
-	if err != backend.ErrClosed {
+	if !errors.Is(err, backend.ErrClosed) {
 		t.Fatalf("err %v", err)
 	}
 }

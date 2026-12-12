@@ -191,7 +191,9 @@ func TestGolden(t *testing.T) {
 	got, _ := os.ReadFile(p)
 	golden := filepath.Join("testdata", "merged.golden.json")
 	if *update {
-		os.WriteFile(golden, got, 0o644)
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	want, err := os.ReadFile(golden)
 	if err != nil {

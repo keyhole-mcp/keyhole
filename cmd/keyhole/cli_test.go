@@ -80,7 +80,10 @@ func (e *cliEnv) startDaemon(answer bool) {
 	e.t.Cleanup(func() {
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				e.t.Errorf("daemon: %v", err)
+			}
 		case <-time.After(15 * time.Second):
 			e.t.Error("daemon did not stop")
 		}

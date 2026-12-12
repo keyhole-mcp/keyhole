@@ -144,9 +144,24 @@ func text(res *mcp.CallToolResult) string {
 	return b.String()
 }
 
-func do(t *testing.T, method, url string, hdr map[string]string, body string) *http.Response {
+func httpGet(t *testing.T, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(t.Context(), "GET", url, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	return http.DefaultClient.Do(req)
+}
+
+// reply is the status and header of a response whose body do already closed
+// (without reading it: a GET may open an endless event stream).
+type reply struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func do(t *testing.T, method, url string, hdr map[string]string, body string) reply {
 	t.Helper()
-	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +176,8 @@ func do(t *testing.T, method, url string, hdr map[string]string, body string) *h
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	_ = resp.Body.Close()
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header}
 }
 
 func authed(extra map[string]string) map[string]string {
@@ -331,7 +346,7 @@ func rpc(t *testing.T, url, method string, id int, params map[string]any) map[st
 	}
 	params["_meta"] = meta
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-	req, _ := http.NewRequest("POST", url, bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", url, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -344,7 +359,7 @@ func rpc(t *testing.T, url, method string, id int, params map[string]any) map[st
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
 		t.Fatalf("%s: %d %s", method, resp.StatusCode, raw)
@@ -426,11 +441,11 @@ func TestHandlerRefreshedWhenEndpointReplaced(t *testing.T) {
 }
 
 func TestPortInUseMessage(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	addr := l.Addr().String()
 	err = dataplane.Serve(context.Background(), addr, http.NotFoundHandler())
 	if err == nil {
@@ -446,7 +461,7 @@ func TestPortInUseMessage(t *testing.T) {
 }
 
 func TestServeShutsDownOnCancel(t *testing.T) {
-	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	l, _ := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
 	_ = l.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -454,9 +469,9 @@ func TestServeShutsDownOnCancel(t *testing.T) {
 	go func() { done <- dataplane.Serve(ctx, addr, http.NotFoundHandler()) }()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		resp, err := http.Get("http://" + addr + "/")
+		resp, err := httpGet(t, "http://"+addr+"/")
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			break
 		}
 		if time.Now().After(deadline) {
@@ -589,7 +604,7 @@ func TestListenRejectsNonLoopbackAndReportsInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	_, err = dataplane.Listen(ln.Addr().String())
 	if !errors.Is(err, syscall.EADDRINUSE) || !strings.Contains(err.Error(), "another keyhole running?") {
 		t.Fatalf("in use: %v", err)
@@ -604,11 +619,11 @@ func TestServeListenerShutsDownOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- dataplane.ServeListener(ctx, ln, http.NotFoundHandler()) }()
-	resp, err := http.Get("http://" + ln.Addr().String() + "/")
+	resp, err := httpGet(t, "http://"+ln.Addr().String()+"/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	cancel()
 	select {
 	case err := <-done:

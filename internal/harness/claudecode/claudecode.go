@@ -28,8 +28,11 @@ func (emitter) Write(path string, entries []harness.Entry, prev []string, force 
 	case err == nil && len(bytes.TrimSpace(data)) > 0:
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.UseNumber()
-		if err := dec.Decode(&root); err != nil || root == nil {
-			return nil, fmt.Errorf("parse %s: not a JSON object (%v); not overwriting", path, err)
+		if err := dec.Decode(&root); err != nil {
+			return nil, fmt.Errorf("parse %s: not a JSON object (%w); not overwriting", path, err)
+		}
+		if root == nil {
+			return nil, fmt.Errorf("parse %s: not a JSON object (null); not overwriting", path)
 		}
 		if _, err := dec.Token(); err != io.EOF {
 			return nil, fmt.Errorf("parse %s: unexpected content after the JSON object; not overwriting", path)
