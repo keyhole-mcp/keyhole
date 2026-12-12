@@ -820,3 +820,94 @@ func TestResolveErrorShowsNamesNotValues(t *testing.T) {
 		t.Fatalf("error\n got %v\nwant %s", err, want)
 	}
 }
+
+type logBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *logBuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// startFailures returns the logged "backend start failed" records.
+func startFailures(t *testing.T, logs *logBuf) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if rec["msg"] == "backend start failed" {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func TestStartFailureLoggedOncePerWindow(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	logs := &logBuf{}
+	m := backend.NewManager(backend.Deps{Resolver: e.resolver, Gate: e.gate, Now: e.clk.Now,
+		Log: slog.New(slog.NewJSONHandler(logs, nil))}, time.Minute)
+	defer m.Close()
+	d := e.def("p1", "probe", false)
+	d.Spec.Env = map[string]string{"K": "${keyring:tok}", "API_TOKEN": "${keyring:missing}"}
+	for range 3 {
+		if _, err := m.Acquire(context.Background(), d, backend.Listener{}); err == nil {
+			t.Fatal("want failure")
+		}
+	}
+	recs := startFailures(t, logs)
+	if len(recs) != 1 {
+		t.Fatalf("got %d start-failure records within the window, want 1:\n%s", len(recs), logs)
+	}
+	r := recs[0]
+	if r["level"] != "WARN" || r["server"] != "probe" || r["profile"] != "p1" ||
+		!strings.Contains(fmt.Sprint(r["err"]), "env API_TOKEN: resolve ${keyring:missing}") {
+		t.Fatalf("record %v", r)
+	}
+	if strings.Contains(logs.String(), "s3cret") {
+		t.Fatalf("log leaks a secret value:\n%s", logs)
+	}
+
+	// Another server, or another error, is logged on its own.
+	d2 := e.def("p1", "other", false)
+	d2.Spec.Env = d.Spec.Env
+	_, _ = m.Acquire(context.Background(), d2, backend.Listener{})
+	if n := len(startFailures(t, logs)); n != 2 {
+		t.Fatalf("other server: %d records, want 2", n)
+	}
+
+	e.clk.Advance(30 * time.Second)
+	_, _ = m.Acquire(context.Background(), d, backend.Listener{})
+	if n := len(startFailures(t, logs)); n != 3 {
+		t.Fatalf("after the window: %d records, want 3", n)
+	}
+}
+
+func TestStartFailureLoggedForDenialAndConnect(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	logs := &logBuf{}
+	m := backend.NewManager(backend.Deps{Resolver: e.resolver, Gate: e.gate, Now: e.clk.Now,
+		Connect: func(context.Context, string, spec.Resolved, string, upstream.Handlers) (*mcp.ClientSession, error) {
+			return nil, errors.New("boom")
+		},
+		After: func(time.Duration) <-chan time.Time { c := make(chan time.Time, 1); c <- time.Time{}; return c },
+		Log:   slog.New(slog.NewJSONHandler(logs, nil))}, time.Minute)
+	defer m.Close()
+	_, _ = m.Acquire(context.Background(), e.def("p1", "conn", false), backend.Listener{})
+	e.appr.SetAnswer(false)
+	_, _ = m.Acquire(context.Background(), e.def("p1", "deny", false), backend.Listener{})
+	recs := startFailures(t, logs)
+	if len(recs) != 2 || recs[0]["server"] != "conn" || !strings.Contains(fmt.Sprint(recs[0]["err"]), "boom") ||
+		recs[1]["server"] != "deny" {
+		t.Fatalf("records %v", recs)
+	}
+	if strings.Contains(logs.String(), "s3cret") {
+		t.Fatalf("log leaks a secret value:\n%s", logs)
+	}
+}

@@ -23,6 +23,10 @@ import (
 
 const sweepInterval = 30 * time.Second
 
+// failLogWindow suppresses repeats of one start failure (same profile,
+// server and message) in the log.
+const failLogWindow = 30 * time.Second
+
 // Def describes one server of one profile.
 type Def struct {
 	Key        Key
@@ -30,8 +34,8 @@ type Def struct {
 	Spec       spec.Server
 }
 
-// Deps are the manager's collaborators. Connect, Now and After default to
-// upstream.Connect, time.Now and time.After.
+// Deps are the manager's collaborators. Connect, Now, After and Log default
+// to upstream.Connect, time.Now, time.After and slog.Default().
 type Deps struct {
 	Resolver *secrets.Resolver
 	Gate     *approval.Gate
@@ -39,6 +43,7 @@ type Deps struct {
 	Connect  func(ctx context.Context, name string, r spec.Resolved, exe string, h upstream.Handlers) (*mcp.ClientSession, error)
 	Now      func() time.Time
 	After    func(time.Duration) <-chan time.Time
+	Log      *slog.Logger
 }
 
 // Stat describes one holder of a backend.
@@ -67,6 +72,9 @@ type Manager struct {
 	mu    sync.Mutex
 	slots map[string]*Backend // by isolation id
 	byKey map[Key]*Backend    // holders' current backend
+
+	logMu  sync.Mutex
+	logged map[string]time.Time // start failures logged, by profile, server and message
 }
 
 // NewManager creates a manager that stops backends unused for idle.
@@ -80,8 +88,11 @@ func NewManager(deps Deps, idle time.Duration) *Manager {
 	if deps.After == nil {
 		deps.After = time.After
 	}
+	if deps.Log == nil {
+		deps.Log = slog.Default()
+	}
 	m := &Manager{deps: deps, idle: idle, done: make(chan struct{}),
-		slots: map[string]*Backend{}, byKey: map[Key]*Backend{}}
+		slots: map[string]*Backend{}, byKey: map[Key]*Backend{}, logged: map[string]time.Time{}}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -103,8 +114,41 @@ func NewManager(deps Deps, idle time.Duration) *Manager {
 // resolution and (when needed) connecting. Approval is checked on every call,
 // per profile. Backends of specs with Shared set are keyed by their resolved
 // content and shared across profiles; others are private to d.Key. Pair each
-// successful Acquire with Release.
+// successful Acquire with Release. A failure is also logged as a warning
+// (server, profile, err), at most once per failLogWindow for the same
+// message; a cancelled caller or a closed manager is not logged.
 func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, error) {
+	b, err := m.acquire(ctx, d, l)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrClosed) {
+		m.logStartFailure(d.Key, err)
+	}
+	return b, err
+}
+
+// logStartFailure logs err unless the same failure of k was logged within
+// failLogWindow. The errors carry reference and variable names, never
+// values, and upstream errors are already sanitized.
+func (m *Manager) logStartFailure(k Key, err error) {
+	msg := err.Error()
+	id := k.Profile + "\x00" + k.Server + "\x00" + msg
+	now := m.deps.Now()
+	m.logMu.Lock()
+	for key, at := range m.logged {
+		if now.Sub(at) >= failLogWindow {
+			delete(m.logged, key)
+		}
+	}
+	_, seen := m.logged[id]
+	if !seen {
+		m.logged[id] = now
+	}
+	m.logMu.Unlock()
+	if !seen {
+		m.deps.Log.Warn("backend start failed", "server", k.Server, "profile", k.Profile, "err", msg)
+	}
+}
+
+func (m *Manager) acquire(ctx context.Context, d Def, l Listener) (*Backend, error) {
 	if m.closed.Load() {
 		return nil, ErrClosed
 	}

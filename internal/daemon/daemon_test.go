@@ -658,3 +658,20 @@ func TestApplyRefusesProfileOfAnotherProjectDir(t *testing.T) {
 		t.Fatalf("approval asked %d times for a refused apply", n)
 	}
 }
+
+func TestBackendStartFailureIsLogged(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	r := e.apply(e.spec(map[string]string{"TOKEN": "${keyring:tok}", "API_TOKEN": "${keyring:missing}"}))
+	if _, err := callEnv(t, r.Servers["srv"], "TOKEN"); err == nil {
+		t.Fatal("want start failure")
+	}
+	logs := e.logs.String()
+	if !strings.Contains(logs, `"msg":"backend start failed"`) || !strings.Contains(logs, `"server":"srv"`) ||
+		!strings.Contains(logs, "env API_TOKEN: resolve ${keyring:missing}") {
+		t.Fatalf("no start-failure record:\n%s", logs)
+	}
+	if strings.Contains(logs, secretValue) {
+		t.Fatal("log leaks a secret value")
+	}
+}

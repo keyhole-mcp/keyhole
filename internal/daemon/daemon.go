@@ -100,7 +100,7 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 		approver = guiApprover{gui: gui, cli: d.queue}
 	}
 	d.gate = approval.NewGate(approver, cfg.Approval, time.Duration(cfg.Timeouts.Approval))
-	d.mgr = backend.NewManager(backend.Deps{Resolver: d.resolver, Gate: d.gate, Env: cfg.Env, Now: d.now},
+	d.mgr = backend.NewManager(backend.Deps{Resolver: d.resolver, Gate: d.gate, Env: cfg.Env, Now: d.now, Log: d.log},
 		time.Duration(cfg.Timeouts.BackendIdle))
 	defer d.mgr.Close()
 
