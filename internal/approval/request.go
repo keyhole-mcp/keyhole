@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	maxLineRunes = 200
-	maxListLines = 20
+	maxLineRunes   = 200
+	maxListLines   = 20
+	maxEnvWarnings = 3
 )
 
 // Binding is one env var or header shown in the dialog. Display is the raw,
@@ -196,10 +197,17 @@ func (r Request) DialogText() string {
 		d.list("", items)
 	}
 	d.list("secrets:", r.Refs)
+	danger := 0
 	for _, e := range r.Env {
-		if dangerousEnv(e.Name) {
+		if !dangerousEnv(e.Name) {
+			continue
+		}
+		if danger++; danger <= maxEnvWarnings {
 			d.line("WARNING: env " + d.clean(e.Name) + " can change what code runs")
 		}
+	}
+	if danger > maxEnvWarnings {
+		d.line(fmt.Sprintf("WARNING: %d more env vars can change what code runs", danger-maxEnvWarnings))
 	}
 	if r.Unpinnable {
 		d.line("WARNING: " + d.clean(r.Command) + " runs code that keyhole cannot pin.")

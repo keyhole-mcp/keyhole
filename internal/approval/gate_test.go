@@ -3,6 +3,7 @@ package approval
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -531,5 +532,67 @@ func TestUnpinnableNames(t *testing.T) {
 	r, err := NewRequest("p", dir, "s", spec.Server{Command: link})
 	if err != nil || !r.Unpinnable {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestQueuedVariantsRecheckDenialLimit(t *testing.T) {
+	f := &Fake{Answer: false, Delay: 10 * time.Millisecond}
+	g := NewGate(f, cfg3, 5*time.Second)
+	base := mustReq(t, secretSpec(writeExe(t, "a")))
+	const n = 20
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			v := base
+			v.SpecHash = fmt.Sprintf("variant-%d", i)
+			errs <- g.Check(context.Background(), v)
+		}()
+	}
+	denied, auto := 0, 0
+	for i := 0; i < n; i++ {
+		switch err := <-errs; {
+		case errors.Is(err, ErrDenied):
+			denied++
+		case errors.Is(err, ErrAutoDenied):
+			auto++
+		default:
+			t.Fatalf("err %v", err)
+		}
+	}
+	if got := len(f.AskedList()); got != 3 || denied != 3 || auto != n-3 {
+		t.Fatalf("asked %d denied %d auto %d", got, denied, auto)
+	}
+}
+
+func TestQueueTimeNotCountedAgainstTimeout(t *testing.T) {
+	f := &Fake{Answer: true, Delay: 60 * time.Millisecond}
+	g := NewGate(f, cfg3, 100*time.Millisecond)
+	base := mustReq(t, secretSpec(writeExe(t, "a")))
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			v := base
+			v.Server = fmt.Sprintf("s%d", i)
+			errs <- g.Check(context.Background(), v)
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("queued request failed: %v", err)
+		}
+	}
+}
+
+func TestDangerousEnvWarningsCapped(t *testing.T) {
+	r := Request{ProjectDir: "/p", Server: "s", Refs: []string{"${keyring:t}"}}
+	for _, k := range []string{"PATH", "LD_PRELOAD", "NODE_OPTIONS", "PYTHONPATH", "BASH_ENV"} {
+		r.Env = append(r.Env, Binding{k, "x", false})
+	}
+	txt := r.DialogText()
+	if n := strings.Count(txt, "can change what code runs"); n != 4 {
+		t.Fatalf("%d warning lines:\n%s", n, txt)
+	}
+	if !strings.Contains(txt, "WARNING: 2 more env vars can change what code runs") {
+		t.Fatalf("no summary:\n%s", txt)
 	}
 }

@@ -115,18 +115,20 @@ func (g *Gate) run(k key, p pair, f *flight, r Request) {
 		g.mu.Unlock()
 		close(f.done)
 	}()
-	err = g.ask(r)
+	err = g.ask(k, p, r)
 }
 
-func (g *Gate) ask(r Request) error {
+func (g *Gate) ask(k key, p pair, r Request) error {
+	g.dialog <- struct{}{} // queue; each dialog is bounded by the timeout
+	defer func() { <-g.dialog }()
+	g.mu.Lock()
+	limited := g.max > 0 && (g.denials[k] >= g.max || g.pairDenials[p] >= g.max)
+	g.mu.Unlock()
+	if limited {
+		return ErrAutoDenied
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), g.timeout)
 	defer cancel()
-	select {
-	case g.dialog <- struct{}{}:
-		defer func() { <-g.dialog }()
-	case <-ctx.Done():
-		return fmt.Errorf("approval timed out after %s: %w", g.timeout, context.DeadlineExceeded)
-	}
 	ok, err := g.approver.Ask(ctx, r)
 	if ctx.Err() != nil {
 		return fmt.Errorf("approval timed out after %s: %w", g.timeout, context.DeadlineExceeded)
