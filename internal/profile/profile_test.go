@@ -162,7 +162,8 @@ func TestTouchThrottleAndFlush(t *testing.T) {
 		p, _ := s2.Get("p-12345678")
 		return p
 	}
-	// First touch persists (no prior persist within a minute of base? lastSave was Put at real time).
+	// The fake clock is behind the real-time save done by Put, so this touch is
+	// not persisted by the throttle; Flush persists it.
 	s.Flush()
 	if !read().LastUsed.Equal(base) {
 		t.Fatalf("flush did not persist: %v", read().LastUsed)
@@ -229,5 +230,106 @@ func TestTokenUnique(t *testing.T) {
 	a, b := NewToken(), NewToken()
 	if a == b || len(a) != 43 || strings.ContainsAny(a, "+/=") {
 		t.Fatalf("%q %q", a, b)
+	}
+}
+
+func TestPutDeleteFailureLeavesStateUnchanged(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(filepath.Join(dir, "profiles.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(sample()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	changed := sample()
+	changed.Harness = "other"
+	if err := s.Put(changed); err == nil {
+		t.Fatal("want put error")
+	}
+	second := sample()
+	second.ID = "second-00000000"
+	if err := s.Put(second); err == nil {
+		t.Fatal("want put error")
+	}
+	if err := s.Delete("p-12345678"); err == nil {
+		t.Fatal("want delete error")
+	}
+	if g, ok := s.Get("p-12345678"); !ok || !reflect.DeepEqual(g, sample()) {
+		t.Fatalf("state changed: %+v", g)
+	}
+	if l := s.List(); len(l) != 1 {
+		t.Fatalf("list %d", len(l))
+	}
+	os.Chmod(dir, 0o700)
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 {
+		t.Fatalf("leftover files: %v", ents)
+	}
+}
+
+func TestOpenTightensExistingDirPerms(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(filepath.Join(dir, "profiles.json")); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(dir)
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("mode %v", fi.Mode().Perm())
+	}
+}
+
+func TestPrunableZeroLastUsed(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	age := 30 * 24 * time.Hour
+	if Prunable(Profile{ProjectDir: dir, Updated: now.Add(-time.Hour)}, now, age) {
+		t.Fatal("fresh profile with zero LastUsed must not be prunable")
+	}
+	if !Prunable(Profile{ProjectDir: dir, Updated: now.Add(-60 * 24 * time.Hour)}, now, age) {
+		t.Fatal("old Updated with zero LastUsed should be prunable")
+	}
+	if Prunable(Profile{ProjectDir: dir}, now, age) {
+		t.Fatal("both zero: only missing dir prunes")
+	}
+	if !Prunable(Profile{ProjectDir: filepath.Join(dir, "gone")}, now, age) {
+		t.Fatal("missing dir")
+	}
+}
+
+func TestProfileIDInvalidBasename(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ü ü")
+	os.Mkdir(dir, 0o700)
+	id, err := ID(dir)
+	if err != nil || !regexp.MustCompile(`^----[0-9a-f]{8}$`).MatchString(id) {
+		t.Fatalf("id %q err %v", id, err)
+	}
+	root, err := ID("/")
+	if err != nil || !regexp.MustCompile(`^--[0-9a-f]{8}$`).MatchString(root) {
+		t.Fatalf("root id %q err %v", root, err)
+	}
+}
+
+func TestDiffNilServers(t *testing.T) {
+	a, r, c := Diff(spec.File{}, spec.File{MCPServers: map[string]spec.Server{"x": {Command: "c"}}})
+	if !reflect.DeepEqual(a, []string{"x"}) || r != nil || c != nil {
+		t.Fatalf("%v %v %v", a, r, c)
+	}
+	a, r, c = Diff(spec.File{MCPServers: map[string]spec.Server{"x": {}}}, spec.File{})
+	if a != nil || !reflect.DeepEqual(r, []string{"x"}) || c != nil {
+		t.Fatalf("%v %v %v", a, r, c)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,7 +28,11 @@ type Store struct {
 // Open loads the store at path, creating the parent directory (0700). A
 // missing file yields an empty store; an unparseable one is an error.
 func Open(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
 	s := &Store{path: path, profiles: map[string]Profile{}, now: time.Now}
@@ -52,8 +57,9 @@ func Open(path string) (*Store, error) {
 func (s *Store) Put(p Profile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.profiles[p.ID] = p.clone()
-	return s.saveLocked()
+	next := s.copyMapLocked()
+	next[p.ID] = p.clone()
+	return s.commitLocked(next)
 }
 
 // Get returns a copy of the profile.
@@ -74,8 +80,9 @@ func (s *Store) Delete(id string) error {
 	if _, ok := s.profiles[id]; !ok {
 		return nil
 	}
-	delete(s.profiles, id)
-	return s.saveLocked()
+	next := s.copyMapLocked()
+	delete(next, id)
+	return s.commitLocked(next)
 }
 
 // List returns copies of all profiles sorted by id.
@@ -104,7 +111,9 @@ func (s *Store) Touch(id string, t time.Time) {
 	s.profiles[id] = p
 	s.dirty = true
 	if s.now().Sub(s.lastSave) >= touchInterval {
-		_ = s.saveLocked()
+		if err := s.saveLocked(s.profiles); err != nil {
+			slog.Warn("persist profile touch failed", "err", err)
+		}
 	}
 }
 
@@ -115,12 +124,29 @@ func (s *Store) Flush() error {
 	if !s.dirty {
 		return nil
 	}
-	return s.saveLocked()
+	return s.saveLocked(s.profiles)
 }
 
-func (s *Store) saveLocked() error {
-	list := make([]Profile, 0, len(s.profiles))
-	for _, p := range s.profiles {
+func (s *Store) copyMapLocked() map[string]Profile {
+	m := make(map[string]Profile, len(s.profiles)+1)
+	for k, v := range s.profiles {
+		m[k] = v
+	}
+	return m
+}
+
+// commitLocked saves next and, only on success, makes it the live state.
+func (s *Store) commitLocked(next map[string]Profile) error {
+	if err := s.saveLocked(next); err != nil {
+		return err
+	}
+	s.profiles = next
+	return nil
+}
+
+func (s *Store) saveLocked(profiles map[string]Profile) error {
+	list := make([]Profile, 0, len(profiles))
+	for _, p := range profiles {
 		list = append(list, p)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
@@ -155,7 +181,22 @@ func (s *Store) saveLocked() error {
 		os.Remove(name)
 		return err
 	}
+	if err := syncDir(filepath.Dir(s.path)); err != nil {
+		return err
+	}
 	s.dirty = false
 	s.lastSave = s.now()
 	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := d.Sync(); err != nil {
+		d.Close()
+		return err
+	}
+	return d.Close()
 }

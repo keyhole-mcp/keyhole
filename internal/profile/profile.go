@@ -90,12 +90,20 @@ func Diff(old, new spec.File) (added, removed, changed []string) {
 }
 
 // Prunable reports whether the project dir is gone or the profile is unused
-// for longer than maxAge.
+// for longer than maxAge. A zero LastUsed falls back to Updated; if both are
+// zero only a missing dir makes the profile prunable.
 func Prunable(p Profile, now time.Time, maxAge time.Duration) bool {
 	if _, err := os.Stat(p.ProjectDir); err != nil {
 		return true
 	}
-	return now.Sub(p.LastUsed) > maxAge
+	last := p.LastUsed
+	if last.IsZero() {
+		last = p.Updated
+	}
+	if last.IsZero() {
+		return false
+	}
+	return now.Sub(last) > maxAge
 }
 
 func (p Profile) clone() Profile {
