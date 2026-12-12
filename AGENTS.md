@@ -120,9 +120,9 @@ Update this section whenever a package or directory is added or removed.
 
 Every change is reviewed by an independent reviewer before it is pushed to a branch others build on, before a pull request leaves draft, and before merging: a human, or a separate agent session that did not write the change and starts without the author's conversation. Pushing to a draft pull request only to run CI (for example the macOS jobs) is fine; the review still happens before the change is marked ready. Self-review and green CI do not replace it. This applies to small follow-up fixes as much as to features.
 
-In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`): read-only tools, the most capable model, and this section as its checklist. In other harnesses, or by hand, follow the same steps.
+In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`). It cannot use the edit tools, and its instructions limit Bash to read-only and verification commands (Bash itself can still write, so read-only rests on that instruction). It is pinned to the `opus` model; move it to a stronger model when one becomes available. This section is its checklist. In other harnesses, or by hand, follow the same steps.
 
-1. **Scope.** Write down the base commit's full SHA before starting (`git rev-parse HEAD`), so it survives across shells and sessions; for a whole pull request use `git merge-base main HEAD`. The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
+1. **Scope.** Before starting, write down the base commit's full SHA as `BASE` (`git rev-parse HEAD`), so it survives across shells and sessions; for a whole pull request run `git fetch origin` and use `BASE=$(git merge-base origin/main HEAD)`. The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
 2. **Package.** Give the reviewer the change as a file, not pasted text: `git log --oneline BASE..HEAD`, `git diff --stat BASE..HEAD` and `git diff -U10 BASE..HEAD -- ':!vendor'`, plus the requirement being implemented. Review dependency bumps through `go.mod`/`go.sum` and the release notes of the bumped module, not the full `vendor/` diff.
 3. **What the reviewer checks.**
    - The change does what was asked, and nothing that was not.
@@ -131,7 +131,7 @@ In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/age
    - Tests: written first, fail without the change, exercise behaviour rather than grep source, cover error paths; concurrency changes pass `-race` repeatedly (`-count=50`).
    - CI and release changes: actions pinned per the GitHub Actions rules, every pinned SHA matches its tag, the workflow still reaches the release path it is meant to.
    - Docs updated per the documentation rules, and accurate.
-4. **Findings** are graded Critical, Important or Minor, each with file:line and a concrete failure scenario. Critical and Important are fixed before pushing. Minor ones are fixed or listed in the pull request description.
+4. **Findings** are graded Critical, Important or Minor, each with file:line, a concrete failure scenario and a suggested fix. The reviewer also states what it verified clean and which commands it ran, with their results, and lists out-of-scope observations separately. Critical and Important are fixed before the change is pushed for others to build on, marked ready or merged. Minor ones are fixed or listed in the pull request description.
 5. **Fixes are re-reviewed.** A fix round gets its own review of the fix range only (`FIX_BASE..HEAD`), checking that each finding is resolved and nothing new broke. A reviewer's out-of-scope observations are recorded in the pull request, not folded into the fix.
 6. **Before merging to `main`,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging triggers a release, so this review also confirms the release workflow is ready.
 7. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and manual checks still to do.
