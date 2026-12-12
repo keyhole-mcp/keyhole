@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -29,6 +30,9 @@ func (emitter) Write(path string, entries []harness.Entry, prev []string, force 
 		dec.UseNumber()
 		if err := dec.Decode(&root); err != nil || root == nil {
 			return nil, fmt.Errorf("parse %s: not a JSON object (%v); not overwriting", path, err)
+		}
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, fmt.Errorf("parse %s: unexpected content after the JSON object; not overwriting", path)
 		}
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return nil, err

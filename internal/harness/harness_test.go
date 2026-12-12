@@ -144,3 +144,69 @@ func TestNotARepoSkipsTrackedCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func initRepo(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", dir, "init", "-q")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+}
+
+func TestGitignoreNegationIsNotIgnored(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	initRepo(t, dir)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n!/.mcp.json\n"), 0o644)
+	changed, err := harness.EnsureGitignored(dir, ".mcp.json")
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if string(b) != "/.mcp.json\n!/.mcp.json\n/.mcp.json\n" {
+		t.Fatalf("got %q", b)
+	}
+}
+
+func TestGitFailureIsReported(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'fatal: detected dubious ownership' >&2\nexit 128\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	_, err := harness.EnsureGitignored(t.TempDir(), ".mcp.json")
+	if err == nil || errors.Is(err, harness.ErrTracked) {
+		t.Fatalf("want non-ErrTracked error, got %v", err)
+	}
+}
+
+func TestGitMissingSkips(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := harness.EnsureGitignored(t.TempDir(), ".mcp.json"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWriteFileAtomicFollowsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real", "t.json")
+	os.MkdirAll(filepath.Dir(target), 0o755)
+	os.WriteFile(target, []byte("old"), 0o600)
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.WriteFileAtomic(link, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink replaced")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "new" {
+		t.Fatalf("target %q", b)
+	}
+}

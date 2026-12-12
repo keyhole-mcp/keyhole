@@ -201,3 +201,14 @@ func TestGolden(t *testing.T) {
 		t.Fatalf("golden mismatch:\n%s", got)
 	}
 }
+
+func TestTrailingContentRejected(t *testing.T) {
+	orig := `{"mcpServers":{}} {"x":1}`
+	p := write(t, orig)
+	if _, err := emitter(t).Write(p, []harness.Entry{entry("gh")}, nil, true); err == nil {
+		t.Fatal("want error")
+	}
+	if b, _ := os.ReadFile(p); string(b) != orig {
+		t.Fatal("overwritten")
+	}
+}

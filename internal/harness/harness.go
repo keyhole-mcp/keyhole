@@ -120,9 +120,13 @@ func Merge(servers map[string]any, path string, entries []Entry, previouslyManag
 }
 
 // WriteFileAtomic writes data to path (mode 0600) through a temp file in the
-// same directory and a rename, creating the parent directory with 0700. It
+// same directory and a rename (a symlink at path is followed, so its target
+// is replaced), creating the parent directory with 0700. It
 // does nothing when the file already holds exactly data.
 func WriteFileAtomic(path string, data []byte) error {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	if old, err := os.ReadFile(path); err == nil && string(old) == string(data) {
 		return nil
 	}
