@@ -6,6 +6,8 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 
 - `cmd/keyhole`: single binary with a cobra root command (`--version`); subcommands are added as one file each.
 - `internal/version`: build version injected with ldflags.
+- `internal/paths`: platform config, state and runtime directories.
+- `internal/config`: daemon TOML config with defaults and validation.
 
 ## Threat model
 
