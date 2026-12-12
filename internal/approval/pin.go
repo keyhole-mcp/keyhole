@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -61,14 +63,35 @@ func resolveExecutable(command, cwd string) (link, target string, err error) {
 	return link, target, nil
 }
 
+// fileKey identifies one version of a file: any write, replace or metadata
+// change moves at least one field (ctime cannot be set by user space).
+type fileKey struct {
+	dev, ino     uint64
+	size         int64
+	mtime, ctime int64 // nanoseconds
+}
+
+type hashEntry struct {
+	key fileKey
+	sum string
+}
+
+var (
+	hashMu    sync.Mutex
+	hashCache = map[string]hashEntry{} // by path
+	hashReads atomic.Int64             // files actually read; a test seam
+)
+
 // hashFile hashes p from one open descriptor that was checked to be a regular
-// file. O_NONBLOCK keeps a FIFO from hanging the open.
+// file. O_NONBLOCK keeps a FIFO from hanging the open. The result is cached by
+// path and keyed by the descriptor's (dev, inode, size, mtime, ctime), so an
+// unchanged executable is not re-read on every request.
 func hashFile(p string) (string, error) {
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		return "", err
@@ -76,9 +99,25 @@ func hashFile(p string) (string, error) {
 	if !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is not a regular file", filepath.Base(p))
 	}
+	key, cacheable := statKey(fi)
+	if cacheable {
+		hashMu.Lock()
+		e, ok := hashCache[p]
+		hashMu.Unlock()
+		if ok && e.key == key {
+			return e.sum, nil
+		}
+	}
+	hashReads.Add(1)
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	sum := hex.EncodeToString(h.Sum(nil))
+	if cacheable {
+		hashMu.Lock()
+		hashCache[p] = hashEntry{key: key, sum: sum}
+		hashMu.Unlock()
+	}
+	return sum, nil
 }
