@@ -44,6 +44,7 @@ release/            semantic-release config and lockfile-pinned Node tooling (re
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
+.claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
 ```
 
 Update this section whenever a package or directory is added or removed.
@@ -117,9 +118,11 @@ Update this section whenever a package or directory is added or removed.
 
 ## Review process
 
-Every change is reviewed by an independent reviewer before it is pushed: a human, or a separate agent session that did not write the change and starts without the author's conversation. Self-review and green CI do not replace it. This applies to small follow-up fixes as much as to features.
+Every change is reviewed by an independent reviewer before it is pushed to a branch others build on, before a pull request leaves draft, and before merging: a human, or a separate agent session that did not write the change and starts without the author's conversation. Pushing to a draft pull request only to run CI (for example the macOS jobs) is fine; the review still happens before the change is marked ready. Self-review and green CI do not replace it. This applies to small follow-up fixes as much as to features.
 
-1. **Scope.** Record the base commit before starting (`BASE=$(git rev-parse HEAD)`). The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
+In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`): read-only tools, the most capable model, and this section as its checklist. In other harnesses, or by hand, follow the same steps.
+
+1. **Scope.** Write down the base commit's full SHA before starting (`git rev-parse HEAD`), so it survives across shells and sessions; for a whole pull request use `git merge-base main HEAD`. The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
 2. **Package.** Give the reviewer the change as a file, not pasted text: `git log --oneline BASE..HEAD`, `git diff --stat BASE..HEAD` and `git diff -U10 BASE..HEAD -- ':!vendor'`, plus the requirement being implemented. Review dependency bumps through `go.mod`/`go.sum` and the release notes of the bumped module, not the full `vendor/` diff.
 3. **What the reviewer checks.**
    - The change does what was asked, and nothing that was not.
@@ -133,7 +136,7 @@ Every change is reviewed by an independent reviewer before it is pushed: a human
 6. **Before merging to `main`,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging triggers a release, so this review also confirms the release workflow is ready.
 7. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and manual checks still to do.
 
-Documentation-only typo fixes may skip step 1–5; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
+Documentation-only typo fixes may skip steps 1–5; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
 
 ## Commit rules
 
