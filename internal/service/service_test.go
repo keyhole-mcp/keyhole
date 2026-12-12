@@ -16,6 +16,7 @@ type fakeSys struct {
 	calls   []string
 	outputs map[string]string // command -> output
 	failing map[string]bool   // command -> returns error
+	failMsg string            // error text for failing commands
 }
 
 func (f *fakeSys) opts(hint io.Writer) Options {
@@ -24,7 +25,7 @@ func (f *fakeSys) opts(hint io.Writer) Options {
 			c := name + " " + strings.Join(args, " ")
 			f.calls = append(f.calls, c)
 			if f.failing[c] {
-				return errors.New("failed")
+				return f.err()
 			}
 			return nil
 		},
@@ -33,7 +34,7 @@ func (f *fakeSys) opts(hint io.Writer) Options {
 			f.calls = append(f.calls, c)
 			var err error
 			if f.failing[c] {
-				err = errors.New("failed")
+				err = f.err()
 			}
 			return []byte(f.outputs[c]), err
 		},
@@ -41,10 +42,17 @@ func (f *fakeSys) opts(hint io.Writer) Options {
 	}
 }
 
+func (f *fakeSys) err() error {
+	if f.failMsg != "" {
+		return errors.New(f.failMsg)
+	}
+	return errors.New("failed")
+}
+
 const showEnv = "systemctl --user show-environment"
 
 func TestRenderSystemdUnit(t *testing.T) {
-	got := string(renderSystemd("/opt/keyhole/keyhole", "/usr/bin:/home/u/.local/bin"))
+	got := mustSystemd(t, "/opt/keyhole/keyhole", "/usr/bin:/home/u/.local/bin")
 	want := `[Unit]
 Description=keyhole MCP proxy daemon
 [Service]
@@ -61,23 +69,72 @@ WantedBy=default.target
 	}
 }
 
+func mustSystemd(t *testing.T, exe, path string) string {
+	t.Helper()
+	b, err := renderSystemd(exe, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestRenderSystemdQuoting(t *testing.T) {
-	got := string(renderSystemd("/opt/my apps/100%/keyhole", "/a b:/c%d"))
-	if !strings.Contains(got, `ExecStart="/opt/my apps/100%%/keyhole" daemon`) {
-		t.Errorf("ExecStart not quoted:\n%s", got)
+	for _, c := range []struct{ exe, path, execLine, envLine string }{
+		{"/opt/my apps/100%/keyhole", "/a b:/c%d", `ExecStart="/opt/my apps/100%%/keyhole" daemon`, `Environment="PATH=/a b:/c%%d"`},
+		{"/a$b/k", `/a$b:/c\d`, `ExecStart=/a$$b/k daemon`, `Environment="PATH=/a$b:/c\\d"`},
+		{`/a\b`, "/x", `ExecStart="/a\\b" daemon`, ""},
+		{`/a"b`, "/x", `ExecStart="/a\"b" daemon`, ""},
+		{"/a;b", "/x", `ExecStart="/a;b" daemon`, ""},
+		{"/a'b", "/x", `ExecStart="/a'b" daemon`, ""},
+	} {
+		got := mustSystemd(t, c.exe, c.path)
+		if !strings.Contains(got, c.execLine+"\n") {
+			t.Errorf("exe %q: want line %q in:\n%s", c.exe, c.execLine, got)
+		}
+		if c.envLine != "" && !strings.Contains(got, c.envLine+"\n") {
+			t.Errorf("path %q: want line %q in:\n%s", c.path, c.envLine, got)
+		}
 	}
-	if !strings.Contains(got, `Environment="PATH=/a b:/c%%d"`) {
-		t.Errorf("PATH not escaped:\n%s", got)
-	}
-	if strings.Contains(string(renderSystemd("/x/keyhole", "")), "Environment=") {
+	if strings.Contains(mustSystemd(t, "/x/keyhole", ""), "Environment=") {
 		t.Error("empty PATH must omit Environment")
 	}
 }
 
+func TestRenderRejectsControlCharacters(t *testing.T) {
+	for _, bad := range []string{"/a\nExecStartPost=/evil", "/a\rb", "/a\x00b", "/a\x7fb"} {
+		if _, err := renderSystemd(bad, "/usr/bin"); err == nil {
+			t.Errorf("exe %q accepted", bad)
+		}
+		if _, err := renderSystemd("/x/k", bad); err == nil {
+			t.Errorf("PATH %q accepted", bad)
+		}
+		if _, err := renderPlist(bad, "/usr/bin", "/log"); err == nil {
+			t.Errorf("plist exe %q accepted", bad)
+		}
+	}
+}
+
+func TestSanitizePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/usr/bin:/bin":          "/usr/bin:/bin",
+		"/usr/bin::/bin:":        "/usr/bin:/bin",
+		".:/usr/bin:bin:~/x:/ok": "/usr/bin:/ok",
+		"":                       "",
+		"rel:.":                  "",
+	} {
+		if got := sanitizePath(in); got != want {
+			t.Errorf("sanitizePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestRenderPlist(t *testing.T) {
-	b := renderPlist("/opt/a&b/<keyhole>", "/usr/bin:/opt/x&y", "/Users/u/Library/Logs/keyhole.log")
+	b, err := renderPlist("/opt/a&b/<keyhole>", "/usr/bin:/opt/x&y", "/Users/u/Library/Logs/keyhole.log")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var v struct{}
-	if err := xml.Unmarshal(b, &v); err != nil {
+	if err = xml.Unmarshal(b, &v); err != nil {
 		t.Fatalf("plist is not XML: %v\n%s", err, b)
 	}
 	s := string(b)
@@ -123,13 +180,9 @@ func TestInstallSystemdFresh(t *testing.T) {
 	}
 }
 
-func TestInstallSystemdReinstallRestartsOnlyWhenChanged(t *testing.T) {
+func TestInstallSystemdReinstallAlwaysRestarts(t *testing.T) {
 	unit := filepath.Join(t.TempDir(), "keyhole.service")
 	if err := os.WriteFile(unit, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeSys{outputs: map[string]string{showEnv: "WAYLAND_DISPLAY=wayland-0\n"}}
-	if err := installSystemd(unit, []byte("new"), f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -138,16 +191,14 @@ func TestInstallSystemdReinstallRestartsOnlyWhenChanged(t *testing.T) {
 		"systemctl --user restart keyhole.service",
 		showEnv,
 	}
-	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
-		t.Fatalf("calls = %q, want %q", f.calls, want)
-	}
-	f.calls = nil
-	if err := installSystemd(unit, []byte("new"), f.opts(nil)); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range f.calls {
-		if strings.Contains(c, "restart") {
-			t.Errorf("unchanged reinstall restarted: %q", f.calls)
+	// Changed, then unchanged (a replaced binary at the same path).
+	for _, content := range []string{"new", "new"} {
+		f := &fakeSys{outputs: map[string]string{showEnv: "WAYLAND_DISPLAY=wayland-0\n"}}
+		if err := installSystemd(unit, []byte(content), f.opts(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(f.calls, "|") != strings.Join(want, "|") {
+			t.Fatalf("calls = %q, want %q", f.calls, want)
 		}
 	}
 }
@@ -269,27 +320,34 @@ func TestInstallLaunchd(t *testing.T) {
 func TestUninstallAndStatusLaunchd(t *testing.T) {
 	plist := filepath.Join(t.TempDir(), "k.plist")
 	_ = os.WriteFile(plist, []byte("p"), 0o644)
+	bootout := "launchctl bootout " + plistLabel
 	f := &fakeSys{}
 	if err := uninstallLaunchd(501, plist, f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{lcPrint, "launchctl bootout " + plistLabel}
-	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
+	if strings.Join(f.calls, "|") != bootout {
 		t.Fatalf("calls = %q", f.calls)
 	}
 	if _, err := os.Stat(plist); !errors.Is(err, os.ErrNotExist) {
 		t.Error("plist still present")
 	}
-	// Not loaded, no plist: fine, no bootout.
-	f = &fakeSys{failing: map[string]bool{lcPrint: true}}
+	// Not loaded is tolerated.
+	f = &fakeSys{failing: map[string]bool{bootout: true}, failMsg: "Boot-out failed: 3: No such process"}
 	if err := uninstallLaunchd(501, plist, f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 1 {
-		t.Errorf("calls = %q", f.calls)
+	// Other failures are returned and the plist is kept.
+	_ = os.WriteFile(plist, []byte("p"), 0o644)
+	f = &fakeSys{failing: map[string]bool{bootout: true}, failMsg: "permission denied"}
+	if err := uninstallLaunchd(501, plist, f.opts(nil)); err == nil {
+		t.Fatal("want error")
 	}
+	if !exists(plist) {
+		t.Error("plist removed despite failure")
+	}
+	f = &fakeSys{failing: map[string]bool{lcPrint: true}}
 	s, err := statusLaunchd(501, plist, f.opts(nil))
-	if err != nil || !strings.Contains(s, "not loaded") || !strings.Contains(s, "not installed") {
+	if err != nil || !strings.Contains(s, "not loaded") {
 		t.Errorf("status = %q, %v", s, err)
 	}
 }

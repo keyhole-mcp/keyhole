@@ -67,22 +67,53 @@ func cmdError(name string, args []string, out []byte, err error) error {
 }
 
 // writeFile writes content (0644, directories 0755; these files hold no
-// secrets) and reports whether an existing file had different content.
-func writeFile(path string, content []byte) (changed bool, err error) {
+// secrets). existed reports a file already there; changed that it differed.
+func writeFile(path string, content []byte) (existed, changed bool, err error) {
 	old, rerr := os.ReadFile(path)
 	if rerr == nil && bytes.Equal(old, content) {
-		return false, nil
+		return true, false, nil
 	}
 	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-		return false, rerr
+		return false, false, rerr
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if err := os.WriteFile(path, content, 0o644); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return rerr == nil, nil
+	return rerr == nil, rerr == nil, nil
+}
+
+// sanitizePath keeps only the absolute entries of a PATH value; empty and
+// relative entries (".", "bin", "~/x") would resolve against the service's
+// working directory.
+func sanitizePath(p string) string {
+	var keep []string
+	for _, e := range strings.Split(p, ":") {
+		if filepath.IsAbs(e) {
+			keep = append(keep, e)
+		}
+	}
+	return strings.Join(keep, ":")
+}
+
+// checkPlain rejects control characters, which could inject lines into a
+// unit file or are invalid in XML.
+func checkPlain(what, s string) error {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s contains a control character", what)
+		}
+	}
+	return nil
+}
+
+func checkInputs(exe, pathEnv string) error {
+	if err := checkPlain("executable path", exe); err != nil {
+		return err
+	}
+	return checkPlain("PATH", pathEnv)
 }
 
 func removeFile(path string) (existed bool, err error) {
@@ -115,7 +146,10 @@ func quoteSystemd(s string, execLine, force bool) string {
 	return `"` + s + `"`
 }
 
-func renderSystemd(exe, pathEnv string) []byte {
+func renderSystemd(exe, pathEnv string) ([]byte, error) {
+	if err := checkInputs(exe, pathEnv); err != nil {
+		return nil, err
+	}
 	var b strings.Builder
 	b.WriteString("[Unit]\nDescription=keyhole MCP proxy daemon\n[Service]\nType=notify\n")
 	if pathEnv != "" {
@@ -123,7 +157,7 @@ func renderSystemd(exe, pathEnv string) []byte {
 	}
 	fmt.Fprintf(&b, "ExecStart=%s daemon\n", quoteSystemd(exe, true, false))
 	b.WriteString("Restart=on-failure\nRestartSec=2\n[Install]\nWantedBy=default.target\n")
-	return []byte(b.String())
+	return []byte(b.String()), nil
 }
 
 func xmlEscape(s string) string {
@@ -132,7 +166,13 @@ func xmlEscape(s string) string {
 	return b.String()
 }
 
-func renderPlist(exe, pathEnv, logPath string) []byte {
+func renderPlist(exe, pathEnv, logPath string) ([]byte, error) {
+	if err := checkInputs(exe, pathEnv); err != nil {
+		return nil, err
+	}
+	if err := checkPlain("log path", logPath); err != nil {
+		return nil, err
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -151,12 +191,12 @@ func renderPlist(exe, pathEnv, logPath string) []byte {
 	str("StandardOutPath", logPath)
 	str("StandardErrorPath", logPath)
 	b.WriteString("</dict>\n</plist>\n")
-	return []byte(b.String())
+	return []byte(b.String()), nil
 }
 
 func installSystemd(unitPath string, content []byte, opts Options) error {
 	opts = opts.withDefaults()
-	changed, err := writeFile(unitPath, content)
+	existed, _, err := writeFile(unitPath, content)
 	if err != nil {
 		return fmt.Errorf("write unit: %w", err)
 	}
@@ -166,7 +206,7 @@ func installSystemd(unitPath string, content []byte, opts Options) error {
 	if err := opts.Runner("systemctl", "--user", "enable", "--now", unitName); err != nil {
 		return err
 	}
-	if changed {
+	if existed { // a replaced binary at the same path needs a restart too
 		if err := opts.Runner("systemctl", "--user", "restart", unitName); err != nil {
 			return err
 		}
@@ -229,7 +269,7 @@ func launchLoaded(uid int, opts Options) bool {
 func installLaunchd(uid int, plistPath string, content []byte, opts Options) error {
 	opts = opts.withDefaults()
 	loaded := launchLoaded(uid, opts)
-	changed, err := writeFile(plistPath, content)
+	_, changed, err := writeFile(plistPath, content)
 	if err != nil {
 		return fmt.Errorf("write plist: %w", err)
 	}
@@ -247,13 +287,22 @@ func installLaunchd(uid int, plistPath string, content []byte, opts Options) err
 
 func uninstallLaunchd(uid int, plistPath string, opts Options) error {
 	opts = opts.withDefaults()
-	if launchLoaded(uid, opts) {
-		if err := opts.Runner("launchctl", "bootout", launchTarget(uid)); err != nil {
-			return err
-		}
+	if err := opts.Runner("launchctl", "bootout", launchTarget(uid)); err != nil && !notLoaded(err) {
+		return err
 	}
 	_, err := removeFile(plistPath)
 	return err
+}
+
+// notLoaded recognizes launchctl's failure for an agent that is not loaded
+// (exit 3 or 113, "No such process", "Could not find service").
+func notLoaded(err error) bool {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && (ee.ExitCode() == 3 || ee.ExitCode() == 113) {
+		return true
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "no such process") || strings.Contains(m, "could not find service") || strings.Contains(m, "not loaded")
 }
 
 func statusLaunchd(uid int, plistPath string, opts Options) (string, error) {

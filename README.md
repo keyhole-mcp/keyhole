@@ -27,8 +27,8 @@ keyhole service status
 
 - Linux: writes `$XDG_CONFIG_HOME/systemd/user/keyhole.service` (default `~/.config/systemd/user`) and runs `systemctl --user enable --now keyhole.service`.
 - macOS: writes `~/Library/LaunchAgents/fi.mahe.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`.
-- Reinstalling restarts the service when the unit or plist changed, so a new binary or PATH takes effect.
-- The `PATH` of the shell that runs `install` is stored in the service, because service managers start with a minimal `PATH` and stdio backends such as `npx` or `uvx` would not be found. Reinstall after changing your `PATH`.
+- Reinstalling restarts the service so a new binary or PATH takes effect (Linux: always; macOS: reloads when the plist changed, otherwise `kickstart -k`).
+- The absolute entries of the `PATH` of the shell that runs `install` (empty and relative entries are dropped) are stored in the service, because service managers start with a minimal `PATH` and stdio backends such as `npx` or `uvx` would not be found. Reinstall after changing your `PATH`. `install` refuses an executable path or `PATH` containing control characters.
 - On Linux the approval dialog needs `DISPLAY` or `WAYLAND_DISPLAY` in the systemd user environment. If they are missing, `install` prints `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`; run it (or add it to your session startup).
 
 ## Usage

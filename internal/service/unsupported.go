@@ -5,7 +5,7 @@ package service
 import "errors"
 
 // Render is unsupported on this platform.
-func Render(string) (string, []byte) { return "", nil }
+func Render(string) (string, []byte, error) { return "", nil, errors.ErrUnsupported }
 
 // Install is unsupported on this platform.
 func Install(string, Options) error { return errors.ErrUnsupported }

@@ -14,7 +14,10 @@ func TestRenderLinuxPaths(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", "/usr/bin:/home/x/bin")
-	path, content := Render("/opt/keyhole")
+	path, content, err := Render("/opt/keyhole")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if path != filepath.Join(cfg, "systemd", "user", "keyhole.service") {
 		t.Errorf("path = %q", path)
 	}
@@ -24,7 +27,10 @@ func TestRenderLinuxPaths(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", home)
-	path, _ = Render("/opt/keyhole")
+	path, _, err = Render("/opt/keyhole")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if path != filepath.Join(home, ".config", "systemd", "user", "keyhole.service") {
 		t.Errorf("fallback path = %q", path)
 	}
@@ -43,5 +49,34 @@ func TestInstallLinuxWritesUnitUnderTempHome(t *testing.T) {
 	}
 	if len(f.calls) != 3 {
 		t.Errorf("calls = %q", f.calls)
+	}
+}
+
+func TestRenderSanitizesPath(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PATH", ".:/usr/bin::bin:~/x")
+	_, content, err := Render("/opt/keyhole")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "Environment=\"PATH=/usr/bin\"\n") {
+		t.Errorf("content:\n%s", content)
+	}
+}
+
+func TestRenderNeedsHome(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	if _, _, err := Render("/opt/keyhole"); err == nil {
+		t.Fatal("want error without HOME")
+	}
+	if err := Install("/opt/keyhole", (&fakeSys{}).opts(nil)); err == nil {
+		t.Fatal("Install: want error without HOME")
+	}
+	if err := Uninstall((&fakeSys{}).opts(nil)); err == nil {
+		t.Fatal("Uninstall: want error without HOME")
+	}
+	if _, err := Status((&fakeSys{}).opts(nil)); err == nil {
+		t.Fatal("Status: want error without HOME")
 	}
 }
