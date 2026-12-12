@@ -78,6 +78,9 @@ func parseBody(body string) (Ref, error) {
 		return Ref{}, fmt.Errorf("reference %q has no scheme; bare variables are not allowed (use one of %s)",
 			"${"+body+"}", strings.Join(KnownSchemes, ", "))
 	}
+	if scheme == "op" {
+		return Ref{}, fmt.Errorf("op references must be written ${op://Vault/Item/field}, got %q", "${"+body+"}")
+	}
 	if !slices.Contains(KnownSchemes, scheme) {
 		return Ref{}, fmt.Errorf("unknown scheme %q in reference %q", scheme, "${"+body+"}")
 	}

@@ -23,6 +23,8 @@ func TestParse(t *testing.T) {
 		{in: "${keyring:a", err: "unterminated"},
 		{in: "${keyring:}", err: "empty path"},
 		{in: "${op://}", err: "empty path"},
+		{in: "${op:foo}", err: "op references must be written"},
+		{in: "${op:/x}", err: "op references must be written"},
 	}
 	for _, tc := range tests {
 		got, err := Parse(tc.in)
