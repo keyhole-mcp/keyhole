@@ -17,6 +17,7 @@ cmd/keyhole/        cobra root command; one file per subcommand
 internal/version/   build version (ldflags)
 internal/paths/     platform config/state/runtime directories
 internal/config/    daemon TOML config (defaults, validation)
+internal/subst/     ${scheme:ref} secret reference parsing and expansion
 documentation/      architecture.md and adr/
 scripts/            test-hooks.sh
 .githooks/          commit-msg, pre-commit (POSIX sh)

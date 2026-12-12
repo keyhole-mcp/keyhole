@@ -8,6 +8,7 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 - `internal/version`: build version injected with ldflags.
 - `internal/paths`: platform config, state and runtime directories.
 - `internal/config`: daemon TOML config with defaults and validation.
+- `internal/subst`: parses and expands `${scheme:ref}` secret references (single pass, `$${` escape).
 
 ## Threat model
 
