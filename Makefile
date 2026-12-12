@@ -24,7 +24,7 @@ lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
 fmt:
-	git ls-files -z '*.go' ':!vendor' | xargs -0 gofmt -w
+	git ls-files -z --cached --others --exclude-standard '*.go' ':!vendor' | xargs -0 gofmt -w
 
 hooks-test:
 	sh scripts/test-hooks.sh
