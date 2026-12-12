@@ -596,3 +596,34 @@ func TestDangerousEnvWarningsCapped(t *testing.T) {
 		t.Fatalf("no summary:\n%s", txt)
 	}
 }
+
+// A queued request must see the previous denial counted as soon as it gets the
+// dialog slot. beforeRecord widens the window between "dialog answered" and
+// "outcome recorded"; the slot must stay held across it.
+func TestDenialRecordedBeforeSlotReleased(t *testing.T) {
+	f := &Fake{Answer: false}
+	g := NewGate(f, config.ApprovalConfig{MaxDenials: 1}, 5*time.Second)
+	first := make(chan struct{})
+	var once sync.Once
+	g.beforeRecord = func() {
+		once.Do(func() { close(first) })
+		time.Sleep(100 * time.Millisecond)
+	}
+	base := mustReq(t, secretSpec(writeExe(t, "a")))
+	errs := make(chan error, 2)
+	go func() {
+		v := base
+		v.SpecHash = "v1"
+		errs <- g.Check(context.Background(), v)
+	}()
+	<-first // v1 has been answered but not yet recorded
+	go func() {
+		v := base
+		v.SpecHash = "v2"
+		errs <- g.Check(context.Background(), v)
+	}()
+	e1, e2 := <-errs, <-errs
+	if n := len(f.AskedList()); n != 1 {
+		t.Fatalf("asked %d (errs %v, %v)", n, e1, e2)
+	}
+}

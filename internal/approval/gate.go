@@ -47,6 +47,8 @@ type Gate struct {
 	timeout  time.Duration
 	dialog   chan struct{} // one dialog at a time
 
+	beforeRecord func() // test hook, runs before an outcome is recorded
+
 	mu          sync.Mutex
 	approved    map[key]Entry
 	denials     map[key]int
@@ -97,9 +99,13 @@ func (g *Gate) Check(ctx context.Context, r Request) error {
 // one waiter giving up does not abort the dialog for the others.
 func (g *Gate) run(k key, p pair, f *flight, r Request) {
 	var err error
+	g.dialog <- struct{}{} // queue; each dialog is bounded by the timeout
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = errors.New("approver panicked")
+		}
+		if g.beforeRecord != nil {
+			g.beforeRecord()
 		}
 		g.mu.Lock()
 		switch {
@@ -113,14 +119,14 @@ func (g *Gate) run(k key, p pair, f *flight, r Request) {
 		delete(g.inflight, k)
 		f.err = err
 		g.mu.Unlock()
+		<-g.dialog // released only after the outcome is recorded
 		close(f.done)
 	}()
 	err = g.ask(k, p, r)
 }
 
+// ask runs with the dialog slot held; run releases it after recording the outcome.
 func (g *Gate) ask(k key, p pair, r Request) error {
-	g.dialog <- struct{}{} // queue; each dialog is bounded by the timeout
-	defer func() { <-g.dialog }()
 	g.mu.Lock()
 	limited := g.max > 0 && (g.denials[k] >= g.max || g.pairDenials[p] >= g.max)
 	g.mu.Unlock()
