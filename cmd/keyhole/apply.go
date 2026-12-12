@@ -1,0 +1,151 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mahe-fi/keyhole/internal/control"
+	"github.com/mahe-fi/keyhole/internal/harness"
+	"github.com/mahe-fi/keyhole/internal/spec"
+)
+
+func newApplyCmd() *cobra.Command {
+	var (
+		cf      clientFlags
+		hname   string
+		in, out string
+		force   bool
+	)
+	cmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Register the project's keyhole.json with the daemon and write the harness config",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runApply(cmd, cf, hname, in, out, force)
+		},
+	}
+	cf.add(cmd, true)
+	cmd.Flags().StringVar(&hname, "harness", "claude-code", "harness to write: claude-code or codex")
+	cmd.Flags().StringVar(&in, "in", "", "spec file (default: <project>/keyhole.json)")
+	cmd.Flags().StringVar(&out, "out", "", "harness config file to write (default: the harness's project file)")
+	cmd.Flags().BoolVar(&force, "force", false, "overwrite entries not managed by keyhole")
+	return cmd
+}
+
+func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force bool) error {
+	project, err := cf.projectDir()
+	if err != nil {
+		return err
+	}
+	em, err := harness.Get(hname)
+	if err != nil {
+		return err
+	}
+	if in == "" {
+		in = filepath.Join(project, "keyhole.json")
+	}
+	data, err := os.ReadFile(in)
+	if err != nil {
+		return fmt.Errorf("read spec: %w", err)
+	}
+	f, err := spec.Parse(data)
+	if err != nil {
+		return err
+	}
+	if err := f.Validate(); err != nil {
+		return fmt.Errorf("invalid %s: %w", filepath.Base(in), err)
+	}
+	c, err := client()
+	if err != nil {
+		return err
+	}
+	resp, err := c.Apply(cmd.Context(), control.ApplyRequest{ProjectDir: project, Harness: hname, Spec: f})
+	if err != nil {
+		return err
+	}
+
+	names := make([]string, 0, len(resp.Servers))
+	for n := range resp.Servers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var entries []harness.Entry
+	for _, n := range names {
+		if st := resp.Servers[n]; st.URL != "" {
+			entries = append(entries, harness.Entry{Name: n, URL: st.URL, Headers: st.Headers})
+		}
+	}
+	path := out
+	if path == "" {
+		path = em.DefaultPath(project)
+	}
+	managed, err := em.Write(path, entries, resp.Managed, force)
+	if err != nil {
+		return err
+	}
+	if w, ok := em.(harness.Warner); ok {
+		for _, msg := range w.Warnings() {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+		}
+	}
+	if err := ensureIgnored(cmd, project, path); err != nil {
+		return err
+	}
+	if err := c.SetManaged(resp.Profile, managed); err != nil {
+		return err
+	}
+
+	notReady := false
+	for _, n := range names {
+		st := resp.Servers[n]
+		var line string
+		switch st.Status {
+		case control.StatusReady:
+			line = fmt.Sprintf("✓ %s  %s", n, st.URL)
+		case control.StatusDenied:
+			notReady = true
+			line = fmt.Sprintf("✗ %s  denied", n)
+		default:
+			notReady = true
+			line = fmt.Sprintf("✗ %s  error: %s", n, st.Error)
+		}
+		if !cf.quiet {
+			fmt.Fprintln(cmd.OutOrStdout(), line)
+		}
+	}
+	if notReady {
+		return &exitError{code: 2}
+	}
+	return nil
+}
+
+// ensureIgnored adds the generated file to the project's .gitignore.
+// Problems that concern the token leaking into git are warnings.
+func ensureIgnored(cmd *cobra.Command, project, path string) error {
+	warn := func(format string, a ...any) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: "+format+"\n", a...)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(project, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		warn("%s is outside the project; not adding it to .gitignore (it contains an endpoint token)", path)
+		return nil
+	}
+	if _, err := harness.EnsureGitignored(project, filepath.ToSlash(rel)); err != nil {
+		if errors.Is(err, harness.ErrTracked) {
+			warn("%v", err)
+			return nil
+		}
+		return err
+	}
+	return nil
+}

@@ -7,8 +7,12 @@ import (
 )
 
 func main() {
-	if err := newRootCmd().Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	err := newRootCmd().Execute()
+	if err == nil {
+		return
 	}
+	if msg := err.Error(); msg != "" {
+		fmt.Fprintf(os.Stderr, "keyhole: %s\n", msg)
+	}
+	os.Exit(exitCode(err))
 }
