@@ -267,7 +267,7 @@ func (p *envProvider) Scheme() string { return "op-env" }
 func (p *envProvider) Resolve(ctx context.Context, path string) (secrets.Value, error) {
 	i := strings.LastIndex(path, "/")
 	if i <= 0 || i == len(path)-1 {
-		return secrets.Value{}, fmt.Errorf("1password: op-env reference %q must be <environment>/<VAR>", path)
+		return secrets.Value{}, errors.New("1password: op-env reference must be <environment>/<VAR>") // the Resolver names path
 	}
 	env, name := path[:i], path[i+1:]
 	var s string
@@ -276,7 +276,7 @@ func (p *envProvider) Resolve(ctx context.Context, path string) (secrets.Value, 
 		return err
 	})
 	if err != nil {
-		return secrets.Value{}, fmt.Errorf("1password: environment %q variable %q: %w", env, name, err)
+		return secrets.Value{}, fmt.Errorf("1password: %w", err) // the Resolver names path
 	}
 	return secrets.NewValue(s), nil
 }
@@ -289,7 +289,7 @@ func (p *envProvider) ResolveSet(ctx context.Context, ref string) (map[string]se
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("1password: environment %q: %w", ref, err)
+		return nil, fmt.Errorf("1password: %w", err) // the Resolver names ref
 	}
 	out := make(map[string]secrets.Value, len(m))
 	for k, v := range m {

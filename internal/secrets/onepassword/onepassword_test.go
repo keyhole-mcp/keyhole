@@ -469,3 +469,36 @@ func TestOpResolveErrorNamesRefOnce(t *testing.T) {
 		t.Fatalf("error\n got %v\nwant %s", err, want)
 	}
 }
+
+// failingAPI fails every call with err.
+type failingAPI struct{ err error }
+
+func (f failingAPI) Resolve(context.Context, string) (string, error) { return "", f.err }
+func (f failingAPI) EnvGetSecret(context.Context, string, string) (string, error) {
+	return "", f.err
+}
+func (f failingAPI) EnvListSecrets(context.Context, string) (map[string]string, error) {
+	return nil, f.err
+}
+
+func TestOpEnvErrorsNameRefOnce(t *testing.T) {
+	p := &envProvider{do: staticDo(failingAPI{err: errors.New("boom")})}
+	r := secrets.NewResolver([]secrets.Provider{p}, time.Minute, nil)
+	for _, tc := range []struct{ in, want string }{
+		{"${op-env:team/VAR}", "resolve ${op-env:team/VAR}: 1password: boom"},
+		{"${op-env:team}", "resolve ${op-env:team}: 1password: op-env reference must be <environment>/<VAR>"},
+	} {
+		ref, err := subst.Parse(tc.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.Resolve(context.Background(), ref[0])
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("error\n got %v\nwant %s", err, tc.want)
+		}
+	}
+	_, err := r.ResolveSet(context.Background(), "op-env", "team")
+	if want := "resolve set op-env:team: 1password: boom"; err == nil || err.Error() != want {
+		t.Errorf("set error\n got %v\nwant %s", err, want)
+	}
+}
