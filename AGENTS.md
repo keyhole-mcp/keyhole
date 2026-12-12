@@ -40,6 +40,7 @@ internal/testutil/  shared test helpers (BuildTestServer, ShortTempDir)
 test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server
 documentation/      architecture.md and adr/
 vendor/             vendored Go dependencies (generated, never hand-edited)
+release/            semantic-release config and lockfile-pinned Node tooling (release workflow only)
 scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
@@ -93,6 +94,21 @@ Update this section whenever a package or directory is added or removed.
 
 - Dependencies are vendored (ADR 0014). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
 - Never hand-edit `vendor/`. CI fails if `vendor/` differs from `go.mod`/`go.sum`.
+- `go.mod`: the `go` directive is major.minor only (`go 1.27`); the exact toolchain is the `toolchain` directive (`toolchain go1.27.5`). CI's setup-go reads the `toolchain` line. Bump the toolchain there, never in the `go` line.
+
+## Node (release tooling only)
+
+- Node is used only by the release workflow, to run semantic-release. keyhole itself, its build and its tests never need Node.
+- The Node version is pinned in `release/.nvmrc` (read by nvm locally and by `actions/setup-node` in CI). semantic-release and its plugins are pinned to exact versions in `release/package.json` and `release/package-lock.json`; CI installs them with `npm ci --ignore-scripts`.
+- Locally, install Node with [nvm](https://github.com/nvm-sh/nvm): `cd release && nvm install && npm ci --ignore-scripts`. Dry run: `GITHUB_TOKEN=$(gh auth token) npx --no-install semantic-release --dry-run --no-ci --branches <branch>`.
+- Update the tooling with `npm install --save-exact <pkg>@<version>` in `release/` and commit `package.json` and `package-lock.json` together. `release/node_modules/` is gitignored.
+
+## GitHub Actions
+
+- Use only the newest release of each action, pinned to its full commit SHA with the version as a comment: `uses: actions/checkout@<40-hex sha> # v7.0.1`. Never reference a tag or branch.
+- Resolve the SHA from the release tag (dereference annotated tags): `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, then `gh api repos/<owner>/<repo>/git/tags/<sha>` when the object type is `tag`.
+- Prefer official `actions/*` actions. Do not add wrapper actions that install unpinned packages at run time; pin such tools in a lockfile instead.
+- When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
 
 ## Commit rules
 

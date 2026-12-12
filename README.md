@@ -248,4 +248,4 @@ Without a display (SSH, headless) requests are denied. Set `approval.headless = 
 
 ## Development
 
-See [AGENTS.md](AGENTS.md), [documentation/architecture.md](documentation/architecture.md) and the decision records in [documentation/adr/](documentation/adr/README.md). Dependencies are vendored; run `make vendor` after changing `go.mod`.
+See [AGENTS.md](AGENTS.md), [documentation/architecture.md](documentation/architecture.md) and the decision records in [documentation/adr/](documentation/adr/README.md). Dependencies are vendored; run `make vendor` after changing `go.mod`. Building and testing keyhole needs only Go (and a C compiler for CGO); Node is used only by the release workflow, pinned in `release/` (see AGENTS.md).

@@ -1,0 +1,20 @@
+# 0015. Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive
+
+Status: Accepted
+
+## Context
+
+The release workflow holds a token that can push tags and publish releases, so every action and package it runs is part of keyhole's trust boundary. Tags of third-party actions can be moved. The semantic-release wrapper action used until now was maintained by a single individual and installed semantic-release and its plugins from npm at run time at their latest versions, so pinning the action did not pin what it executed. Go's `go` directive also carried a patch version, mixing the language version with the toolchain choice.
+
+## Decision
+
+- Every GitHub Action is referenced by the full commit SHA of its newest release, with the version in a trailing comment. Official `actions/*` actions are preferred.
+- semantic-release runs without a wrapper: `actions/setup-node` installs the Node version from `release/.nvmrc`, and `npm ci --ignore-scripts` installs semantic-release and its plugins at the exact versions in `release/package-lock.json`. `@semantic-release/exec` writes the released version to the job outputs. Node is used only for this; keyhole's build and tests need only Go.
+- The release job gets `issues: write` and `pull-requests: write` in addition to `contents: write`, for the GitHub plugin's release comments.
+- `go.mod` states the language version as major.minor (`go 1.27`) and the exact toolchain in a `toolchain` directive, which setup-go uses.
+
+## Consequences
+
+- Action and tool updates are explicit commits that show the new SHA or lockfile diff; nothing changes silently between runs.
+- Updates are manual: each bump needs the SHA resolved and, across major versions, the release notes read (AGENTS.md describes how).
+- Supersedes the `cycjimmy/semantic-release-action` choice in 0001; the rest of 0001 stands.

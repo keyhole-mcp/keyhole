@@ -1,6 +1,6 @@
 # 0001. SemVer via semantic-release, Conventional Commits and git hooks
 
-Status: Accepted; release-build mechanism superseded by 0004
+Status: Accepted; release-build mechanism superseded by 0004, release action by 0015
 
 ## Context
 
