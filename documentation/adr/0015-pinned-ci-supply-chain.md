@@ -9,7 +9,7 @@ The release workflow holds a token that can push tags and publish releases, so e
 ## Decision
 
 - Every GitHub Action is referenced by the full commit SHA of its newest release, with the version in a trailing comment. Official `actions/*` actions are preferred.
-- semantic-release runs without a wrapper: `actions/setup-node` installs the Node version from `release/.nvmrc`, and `npm ci --ignore-scripts` installs semantic-release and its plugins at the exact versions in `release/package-lock.json`. `@semantic-release/exec` writes the released version to the job outputs. Node is used only for this; keyhole's build and tests need only Go.
+- semantic-release runs without a wrapper, with pnpm: `pnpm/action-setup` installs the pnpm version from `packageManager` in `release/package.json` (version plus sha512 hash), `actions/setup-node` the Node version from `release/.nvmrc`, and `pnpm install --frozen-lockfile` installs semantic-release and its plugins at the exact versions in `release/pnpm-lock.yaml`. `engines` pins Node and pnpm to exact versions and `engineStrict` makes any mismatch fail. `@semantic-release/exec` writes the released version to the job outputs. Node is used only for this; keyhole's build and tests need only Go.
 - The release job gets `issues: write` and `pull-requests: write` in addition to `contents: write`, for the GitHub plugin's release comments.
 - `go.mod` states the language version as major.minor (`go 1.27`) and the exact toolchain in a `toolchain` directive, which setup-go uses.
 

@@ -99,9 +99,13 @@ Update this section whenever a package or directory is added or removed.
 ## Node (release tooling only)
 
 - Node is used only by the release workflow, to run semantic-release. keyhole itself, its build and its tests never need Node.
-- The Node version is pinned in `release/.nvmrc` (read by nvm locally and by `actions/setup-node` in CI). semantic-release and its plugins are pinned to exact versions in `release/package.json` and `release/package-lock.json`; CI installs them with `npm ci --ignore-scripts`.
-- Locally, install Node with [nvm](https://github.com/nvm-sh/nvm): `cd release && nvm install && npm ci --ignore-scripts`. Dry run: `GITHUB_TOKEN=$(gh auth token) npx --no-install semantic-release --dry-run --no-ci --branches <branch>`.
-- Update the tooling with `npm install --save-exact <pkg>@<version>` in `release/` and commit `package.json` and `package-lock.json` together. `release/node_modules/` is gitignored.
+- Versions are pinned exactly and enforced:
+  - Node: `release/.nvmrc` (read by nvm locally and by `actions/setup-node` in CI), repeated as `engines.node` in `release/package.json`.
+  - pnpm: `packageManager` in `release/package.json` (`pnpm@<version>+sha512.<hash>`; pnpm switches to that exact, hash-checked version), repeated as `engines.pnpm`.
+  - `engineStrict: true` in `release/pnpm-workspace.yaml`, so any other Node or pnpm version fails the install.
+  - semantic-release and its plugins: exact versions in `release/package.json`, locked in `release/pnpm-lock.yaml`; CI runs `pnpm install --frozen-lockfile`. pnpm does not run dependency build scripts unless allowed.
+- Locally: install Node with [nvm](https://github.com/nvm-sh/nvm) and pnpm with `npm install -g pnpm`, then `cd release && nvm install && pnpm install --frozen-lockfile`. Dry run: `GITHUB_TOKEN=$(gh auth token) pnpm exec semantic-release --dry-run --no-ci --branches <branch>`.
+- To update: change `.nvmrc` and `engines.node` together; `pnpm self-update <version>` for pnpm (then match `engines.pnpm`); `pnpm add --save-exact <pkg>@<version>` for tooling. Commit `package.json` and `pnpm-lock.yaml` together. `release/node_modules/` is gitignored.
 
 ## GitHub Actions
 

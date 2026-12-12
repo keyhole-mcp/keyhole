@@ -26,16 +26,19 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: release/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: release/.nvmrc
       - name: install release tooling
         working-directory: release
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile
       - id: semrel
         name: semantic-release
         working-directory: release
-        run: npx --no-install semantic-release
+        run: pnpm exec semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
