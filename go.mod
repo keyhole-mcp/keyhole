@@ -1,6 +1,8 @@
 module github.com/mahe-fi/keyhole
 
-go 1.27.5
+go 1.27
+
+toolchain go1.27.5
 
 require (
 	github.com/1password/onepassword-sdk-go v0.5.0
