@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -348,5 +349,75 @@ func TestSanitizeErrorDoesNotNestPrefixes(t *testing.T) {
 	again := upstream.SanitizeError("srv", r, first)
 	if strings.Count(again.Error(), "srv:") != 1 || !strings.HasPrefix(again.Error(), "server srv: ") {
 		t.Fatalf("got %v", again)
+	}
+}
+
+func TestHTTPCrossOriginRedirectRefused(t *testing.T) {
+	var mu sync.Mutex
+	var leaked, hits int
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		if r.Header.Get("Authorization") != "" {
+			leaked++
+		}
+		mu.Unlock()
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer other.Close()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/mcp", http.StatusTemporaryRedirect)
+	}))
+	defer ts.Close()
+	r := spec.Resolved{
+		URL:     secrets.NewValue(ts.URL + "/mcp?token=URLSECRET"),
+		Headers: map[string]secrets.Value{"Authorization": secrets.NewValue("Bearer HDRSECRET")},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cs, err := upstream.Connect(ctx, "web", r, "", upstream.Handlers{})
+	if err == nil {
+		_ = cs.Close()
+		t.Fatal("expected connect error on cross-origin redirect")
+	}
+	if strings.Contains(err.Error(), "URLSECRET") || strings.Contains(err.Error(), "HDRSECRET") {
+		t.Fatalf("error leaks secret: %v", err)
+	}
+	if !strings.Contains(err.Error(), "redirect") {
+		t.Fatalf("error should mention the refused redirect: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if leaked != 0 || hits != 0 {
+		t.Fatalf("redirect target was contacted (%d hits, %d with Authorization)", hits, leaked)
+	}
+}
+
+func TestSanitizeErrorRedactsURLVariants(t *testing.T) {
+	raw := "https://user:p%40ss@host.example/hook/T0K3N%2Fx?token=abc%20123"
+	r := spec.Resolved{URL: secrets.NewValue(raw)}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripped := *u
+	stripped.User = url.UserPassword("user", "***")
+	forms := []string{
+		raw,
+		u.String(),
+		u.Redacted(),
+		stripped.String(),
+		url.QueryEscape(raw),
+		url.PathEscape(raw),
+		strconv.Quote(raw),
+		"p@ss", "abc 123", "/hook/T0K3N/x",
+	}
+	for _, f := range forms {
+		err := upstream.SanitizeError("srv", r, errors.New(`Post "`+f+`": dial failed`))
+		for _, s := range []string{"p@ss", "p%40ss", "p%2540ss", "abc", "T0K3N"} {
+			if strings.Contains(err.Error(), s) {
+				t.Errorf("form %q: %q leaks %q", f, err, s)
+			}
+		}
 	}
 }

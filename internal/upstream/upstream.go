@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,10 +64,11 @@ func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Ha
 			log:   slog.With("server", name),
 		}
 	} else {
-		t = &mcp.StreamableClientTransport{
-			Endpoint:   r.URL.Reveal(),
-			HTTPClient: &http.Client{Transport: headerRT{base: http.DefaultTransport, headers: r.Headers}},
+		hc, err := newHTTPClient(r.URL.Reveal(), r.Headers)
+		if err != nil {
+			return nil, fmt.Errorf("connect %s: %w", name, err)
 		}
+		t = &mcp.StreamableClientTransport{Endpoint: r.URL.Reveal(), HTTPClient: hc}
 	}
 	// On failure the SDK closes the session, which terminates and reaps a
 	// stdio child.
@@ -107,30 +108,58 @@ func SanitizeError(name string, r spec.Resolved, err error) error {
 func sanitize(verb, name string, r spec.Resolved, err error) error {
 	msg := err.Error()
 	if r.Command == "" {
-		raw := r.URL.Reveal()
-		secretParts := []string{raw}
-		if u, perr := url.Parse(raw); perr == nil {
-			if u.RawQuery != "" {
-				secretParts = append(secretParts, u.RawQuery)
-			}
-			if u.User != nil {
-				secretParts = append(secretParts, u.User.String())
-				if pw, ok := u.User.Password(); ok {
-					secretParts = append(secretParts, pw)
-				}
-			}
-			u.RawQuery, u.User, u.Fragment = "", nil, ""
-			secretParts = append(secretParts, u.String())
-		}
-		// Longest first so the full URL is replaced before its parts.
-		sort.Slice(secretParts, func(i, j int) bool { return len(secretParts[i]) > len(secretParts[j]) })
-		for _, p := range secretParts {
-			if p != "" {
-				msg = strings.ReplaceAll(msg, p, "<server url>")
-			}
+		for _, p := range urlSecretForms(r.URL.Reveal()) {
+			msg = strings.ReplaceAll(msg, p, "<server url>")
 		}
 	}
 	return &connectError{msg: fmt.Sprintf("%s %s: %s", verb, name, msg), body: msg, cause: err}
+}
+
+// urlSecretForms lists the strings under which a backend URL, or a secret
+// part of it, can show up in an error message: the raw URL and its
+// url.Parse-derived renderings (re-encoded, userinfo masked or removed), its
+// userinfo, password, path and query in escaped and unescaped form, each also
+// query-escaped, path-escaped and Go-quoted. Longest first, so that a whole
+// URL is replaced before its parts.
+func urlSecretForms(raw string) []string {
+	base := []string{raw}
+	if u, err := url.Parse(raw); err == nil {
+		base = append(base, u.String(), u.Redacted(), u.RawQuery, u.Path, u.EscapedPath())
+		if q, err := url.QueryUnescape(u.RawQuery); err == nil {
+			base = append(base, q)
+		}
+		for _, vs := range u.Query() {
+			base = append(base, vs...)
+		}
+		if u.User != nil {
+			base = append(base, u.User.String())
+			if pw, ok := u.User.Password(); ok {
+				base = append(base, pw)
+				masked := *u
+				masked.User = url.UserPassword(u.User.Username(), "***") // net/http's form
+				base = append(base, masked.String())
+			}
+		}
+		bare := *u
+		bare.User, bare.Fragment = nil, ""
+		base = append(base, bare.String())
+		bare.RawQuery = ""
+		base = append(base, bare.String())
+	}
+	seen := map[string]bool{}
+	var forms []string
+	for _, b := range base {
+		for _, f := range []string{b, url.QueryEscape(b), url.PathEscape(b), strings.Trim(strconv.Quote(b), `"`)} {
+			// Skip "" and "/": an empty or root path is not a secret and
+			// replacing it would mangle every message.
+			if len(f) > 1 && !seen[f] {
+				seen[f] = true
+				forms = append(forms, f)
+			}
+		}
+	}
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	return forms
 }
 
 func command(r spec.Resolved, exe string) (*exec.Cmd, error) {
