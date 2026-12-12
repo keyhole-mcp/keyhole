@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-ADRs use the format in [0000-template.md](0000-template.md). They are never rewritten, only superseded.
+ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `main` it is never rewritten, only superseded (`Superseded by NNNN`); an ADR that exists only on an unmerged branch is edited in place.
 
 | ADR | Title | Status |
 | --- | --- | --- |

@@ -13,7 +13,7 @@ keyhole must read secrets from password managers without writing them to disk. 1
 - Auth is desktop-app integration by default; a service-account token is optional and is fetched from the keyring through an injected `TokenLookup`, which avoids an import cycle.
 - The SDK client is created lazily on first use and a failed creation is retried, so the daemon starts while 1Password is locked.
 - The SDK exposes no typed "not found" error, so SDK errors are wrapped as-is rather than mapped to `secrets.ErrNotFound`.
-- CGO: the SDK's desktop-app auth requires CGO. With `CGO_ENABLED=0` the module still compiles for linux and darwin, but `WithDesktopAppIntegration` returns an error at runtime ("requires CGO to cross-compile"). Releases therefore build each OS natively with `CGO_ENABLED=1` (`.goreleaser.yaml` has one build per OS, run with `--split` on native runners).
+- CGO: the SDK's desktop-app auth requires CGO. With `CGO_ENABLED=0` the module still compiles for linux and darwin, but `WithDesktopAppIntegration` returns an error at runtime ("requires CGO to cross-compile"). Releases therefore build each OS natively with `CGO_ENABLED=1` (see ADR 0004).
 
 ## Consequences
 
