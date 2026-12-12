@@ -9,6 +9,7 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 - `internal/paths`: platform config, state and runtime directories.
 - `internal/config`: daemon TOML config with defaults and validation.
 - `internal/subst`: parses and expands `${scheme:ref}` secret references (single pass, `$${` escape).
+- `internal/secrets`: redacted `Value`, provider registry (`Register`/`Build`), concurrency-safe TTL-cached `Resolver`, and an in-memory `Fake` for tests.
 
 ## Threat model
 
