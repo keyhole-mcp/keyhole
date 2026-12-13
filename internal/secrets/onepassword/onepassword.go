@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -41,12 +42,14 @@ type clientFunc func(ctx context.Context, cfg config.OnePasswordConfig, token st
 // every request does not prompt again. A client whose call fails with a
 // connection-type error is dropped and the call retried once with a new
 // client, so a restarted or relocked desktop app does not leave a broken
-// client cached.
+// client cached. Every desktop-auth client creation (which makes 1Password
+// prompt) is logged at info level, naming the reference scheme.
 type lazy struct {
 	cfg config.OnePasswordConfig
 	mk  clientFunc
 
 	now func() time.Time
+	log *slog.Logger // nil: slog.Default() at the time of logging
 
 	mu          sync.Mutex
 	api         opAPI
@@ -54,6 +57,12 @@ type lazy struct {
 	denied      error  // the wrapped denial returned until deniedUntil
 	deniedUntil time.Time
 }
+
+// promptLogMessage is logged when keyhole is about to make 1Password show
+// its authorization prompt, so the user can match the prompt to keyhole.
+// The hardened daemon cannot be inspected, so 1Password names it "Unknown
+// Application" or, when the daemon runs from a terminal, that terminal.
+const promptLogMessage = `asking 1Password to authorize keyhole; its prompt may name "Unknown Application" or the terminal that started the daemon`
 
 // denialCooldown is how long a denied authorization is remembered.
 const denialCooldown = 60 * time.Second
@@ -100,6 +109,9 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 		}
 		token = t
 	}
+	if l.cfg.Auth == "desktop" {
+		l.logger().Info(promptLogMessage, "scheme", schemeFrom(ctx))
+	}
 	api, err := l.mk(ctx, l.cfg, token)
 	if err != nil {
 		if l.rememberDenial(ctx, err) {
@@ -113,6 +125,26 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 	l.gen++
 	l.api = api
 	return api, l.gen, nil
+}
+
+func (l *lazy) logger() *slog.Logger {
+	if l.log != nil {
+		return l.log
+	}
+	return slog.Default()
+}
+
+// schemeKey carries the reference scheme ("op" or "op-env") of the request
+// into the shared lazy client, for the prompt log line.
+type schemeKey struct{}
+
+func withScheme(ctx context.Context, scheme string) context.Context {
+	return context.WithValue(ctx, schemeKey{}, scheme)
+}
+
+func schemeFrom(ctx context.Context) string {
+	s, _ := ctx.Value(schemeKey{}).(string)
+	return s
 }
 
 // rememberDenial reports whether the creation error err is the user's answer
@@ -245,6 +277,7 @@ func (p *opProvider) Scheme() string { return "op" }
 
 // Resolve resolves a full op://vault/item/field reference.
 func (p *opProvider) Resolve(ctx context.Context, ref string) (secrets.Value, error) {
+	ctx = withScheme(ctx, p.Scheme())
 	var s string
 	err := p.do(ctx, func(api opAPI) (err error) {
 		s, err = api.Resolve(ctx, ref)
@@ -277,6 +310,7 @@ func (p *envProvider) Resolve(ctx context.Context, path string) (secrets.Value, 
 		return secrets.Value{}, errors.New("1password: op-env reference must be <environment>/<VAR>") // the Resolver names path
 	}
 	env, name := path[:i], path[i+1:]
+	ctx = withScheme(ctx, p.Scheme())
 	var s string
 	err := p.do(ctx, func(api opAPI) (err error) {
 		s, err = api.EnvGetSecret(ctx, env, name)
@@ -290,6 +324,7 @@ func (p *envProvider) Resolve(ctx context.Context, path string) (secrets.Value, 
 
 // ResolveSet returns every variable of the Environment ref.
 func (p *envProvider) ResolveSet(ctx context.Context, ref string) (map[string]secrets.Value, error) {
+	ctx = withScheme(ctx, p.Scheme())
 	var m map[string]string
 	err := p.do(ctx, func(api opAPI) (err error) {
 		m, err = api.EnvListSecrets(ctx, ref)
