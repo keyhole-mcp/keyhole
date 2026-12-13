@@ -1,0 +1,22 @@
+#!/bin/sh
+# Enforces Conventional Commits on the first non-comment line.
+msgfile=$1
+subject=$(grep -v '^#' "$msgfile" | sed -n '/[^[:space:]]/{p;q;}')
+
+if printf '%s\n' "$subject" | grep -Eq '^(Merge |Revert "|fixup! |squash! )'; then
+	exit 0
+fi
+if printf '%s\n' "$subject" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert|style)(\([a-z0-9._/-]+\))?!?: .{1,100}$'; then
+	exit 0
+fi
+
+cat >&2 <<MSG
+Invalid commit message: ${subject:-<empty>}
+
+Expected Conventional Commits format:
+  <type>(<optional-scope>)!: <description>
+
+  types: feat fix perf refactor docs test build ci chore revert style
+  example: feat(proxy): add bearer auth
+MSG
+exit 1

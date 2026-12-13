@@ -1,0 +1,90 @@
+name: Release
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: release/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: release/.nvmrc
+      - name: install release tooling
+        working-directory: release
+        run: pnpm install --frozen-lockfile
+      - id: semrel
+        name: semantic-release
+        working-directory: release
+        run: pnpm exec semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      published: ${{ steps.semrel.outputs.version != '' }}
+      version: ${{ steps.semrel.outputs.version }}
+
+  build:
+    needs: release
+    # The version output is written only in semantic-release's success step,
+    # after the tag and GitHub Release exist; build even if a later success
+    # plugin (github comments) fails the release job.
+    if: ${{ !cancelled() && needs.release.outputs.published == 'true' }}
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-latest, os: linux, arch: amd64}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64}
+          - {runner: macos-latest, os: darwin, arch: arm64}
+          - {runner: macos-latest, os: darwin, arch: amd64}
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and package
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          if [ "${{ matrix.os }}-${{ matrix.arch }}" = darwin-amd64 ]; then
+            export CC="clang -arch x86_64"
+            export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
+          fi
+          sh scripts/build-release.sh "$VERSION" "${{ matrix.os }}" "${{ matrix.arch }}"
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v$VERSION" \
+            "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz" \
+            "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz.sha256" \
+            --clobber

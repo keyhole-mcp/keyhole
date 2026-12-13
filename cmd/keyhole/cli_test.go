@@ -1,0 +1,478 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mahe-fi/keyhole/internal/approval"
+	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/mahe-fi/keyhole/internal/control"
+	"github.com/mahe-fi/keyhole/internal/daemon"
+	"github.com/mahe-fi/keyhole/internal/paths"
+	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/mahe-fi/keyhole/internal/testutil"
+)
+
+const secretValue = "S3CRET-VALUE-XYZ"
+
+type cliEnv struct {
+	t       *testing.T
+	dirs    paths.Dirs
+	exe     string
+	project string
+}
+
+func newCLIEnv(t *testing.T) *cliEnv {
+	t.Helper()
+	rt := testutil.ShortTempDir(t, "khc") // short: unix socket path limit
+	e := &cliEnv{
+		t:       t,
+		dirs:    paths.Dirs{Config: t.TempDir(), State: t.TempDir(), Runtime: filepath.Join(rt, "run")},
+		project: t.TempDir(),
+	}
+	prev := defaultDirs
+	defaultDirs = func() (paths.Dirs, error) { return e.dirs, nil }
+	t.Cleanup(func() { defaultDirs = prev })
+	return e
+}
+
+// startDaemon runs an in-process daemon whose approver answers answer.
+func (e *cliEnv) startDaemon(answer bool) {
+	e.t.Helper()
+	e.exe = testutil.BuildTestServer(e.t)
+	cfg, err := config.Load(filepath.Join(e.t.TempDir(), "none.toml"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	cfg.Listen = "127.0.0.1:0"
+	prov := &secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": secretValue}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- daemon.Run(ctx, cfg, e.dirs, daemon.Overrides{
+			Approver:  &approval.Fake{Answer: answer},
+			Providers: []secrets.Provider{prov},
+			Logger:    slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)),
+		})
+	}()
+	client := control.NewClient(e.dirs.SocketPath())
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, err := client.Status()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("daemon not ready: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	e.t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				e.t.Errorf("daemon: %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			e.t.Error("daemon did not stop")
+		}
+	})
+}
+
+// writeSpec writes keyhole.json with one server "gh" that needs a secret.
+func (e *cliEnv) writeSpec() {
+	e.t.Helper()
+	f := map[string]any{"mcpServers": map[string]any{
+		"gh": map[string]any{"command": e.exe, "env": map[string]string{"TOK": "${keyring:tok}"}},
+	}}
+	b, _ := json.Marshal(f)
+	if err := os.WriteFile(filepath.Join(e.project, "keyhole.json"), b, 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// run executes the CLI with args and returns stdout, stderr and the error.
+func (e *cliEnv) run(args ...string) (string, string, error) {
+	return runCLI(strings.NewReader(""), args...)
+}
+
+func runCLI(stdin *strings.Reader, args ...string) (string, string, error) {
+	var out, errb bytes.Buffer
+	cmd := newRootCmd()
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	cmd.SetIn(stdin)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), errb.String(), err
+}
+
+func TestApplyWritesMcpJsonAndGitignore(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	out, errs, err := e.run("apply", "--project", e.project)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errs)
+	}
+	if !strings.HasPrefix(out, "✓ gh  http://127.0.0.1:") || !strings.HasSuffix(strings.TrimSpace(out), "/mcp") {
+		t.Fatalf("out = %q", out)
+	}
+	b, err := os.ReadFile(filepath.Join(e.project, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "Bearer ") || strings.Contains(string(b), secretValue) {
+		t.Fatalf(".mcp.json = %s", b)
+	}
+	gi, err := os.ReadFile(filepath.Join(e.project, ".gitignore"))
+	if err != nil || !strings.Contains(string(gi), ".mcp.json") {
+		t.Fatalf(".gitignore = %q, %v", gi, err)
+	}
+}
+
+func TestApplyExitCodeDenied(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(false)
+	e.writeSpec()
+	out, _, err := e.run("apply", "--project", e.project)
+	if got := exitCode(err); got != 2 {
+		t.Fatalf("exit = %d, err = %v", got, err)
+	}
+	if !strings.Contains(out, "✗ gh  denied") {
+		t.Fatalf("out = %q", out)
+	}
+	// Later approval must work without re-apply: the entry is already written.
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyQuietSilencesServerLines(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	out, _, err := e.run("apply", "-q", "--project", e.project)
+	if err != nil || out != "" {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+}
+
+func TestApplyCodexWritesConfigAndWarns(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	_, errs, err := e.run("apply", "--harness", "codex", "-q", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".codex", "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errs, "warning: Codex only reads") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+func TestApplyForeignEntryExit1(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	pre := `{"mcpServers":{"gh":{"command":"mine"}}}`
+	if err := os.WriteFile(filepath.Join(e.project, ".mcp.json"), []byte(pre), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := e.run("apply", "--project", e.project)
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("err = %v (code %d)", err, exitCode(err))
+	}
+}
+
+func TestApplyInvalidSpecExit1(t *testing.T) {
+	e := newCLIEnv(t)
+	if err := os.WriteFile(filepath.Join(e.project, "keyhole.json"), []byte(`{"mcpServers":{"a b":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := e.run("apply", "--project", e.project)
+	if exitCode(err) != 1 || strings.Contains(err.Error(), "keyhole service install") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestApplyDaemonDownMessage(t *testing.T) {
+	e := newCLIEnv(t)
+	e.exe = "x"
+	e.writeSpec()
+	_, _, err := e.run("apply", "--project", e.project)
+	if !errors.Is(err, control.ErrDaemonDown) || exitCode(err) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "\n") || !strings.Contains(msg, "keyhole service install") {
+		t.Fatalf("msg = %q", msg)
+	}
+}
+
+func TestRemoveCleansHarnessFile(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("remove", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(e.project, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"gh"`) {
+		t.Fatalf(".mcp.json still has gh: %s", b)
+	}
+	st, _, err := e.run("status", "--json")
+	if err != nil || strings.Contains(st, "gh") {
+		t.Fatalf("status = %q, %v", st, err)
+	}
+	if _, _, err := e.run("remove", "--project", e.project); err == nil || exitCode(err) != 1 {
+		t.Fatalf("second remove err = %v", err)
+	}
+}
+
+func TestStatusPruneApprovals(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := e.run("status", "--flush-secrets")
+	if err != nil || !strings.Contains(out, "gh") {
+		t.Fatalf("status = %q, %v", out, err)
+	}
+	var js control.StatusResponse
+	out, _, err = e.run("status", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &js) != nil || len(js.Profiles) != 1 {
+		t.Fatalf("status json = %q, %v", out, err)
+	}
+	out, _, err = e.run("approvals", "list")
+	if err != nil || !strings.Contains(out, "gh") {
+		t.Fatalf("approvals = %q, %v", out, err)
+	}
+	if _, _, err := e.run("approvals", "revoke", "gh", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("prune"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("approve", "nope"); err == nil {
+		t.Fatal("approve of unknown id should fail")
+	}
+}
+
+func TestSecretSetRefusesNonTTYWithoutStdin(t *testing.T) {
+	e := newCLIEnv(t)
+	_, _, err := runCLI(strings.NewReader("value\n"), "secret", "set", "acct")
+	if err == nil || !strings.Contains(err.Error(), "--stdin") {
+		t.Fatalf("err = %v", err)
+	}
+	_ = e
+}
+
+func TestSecretSetStdinStripsOneNewline(t *testing.T) {
+	var gotAcct, gotVal string
+	prev := keyringSet
+	keyringSet = func(a, v string) error { gotAcct, gotVal = a, v; return nil }
+	t.Cleanup(func() { keyringSet = prev })
+	out, errs, err := runCLI(strings.NewReader("pw\n"), "secret", "set", "acct", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAcct != "acct" || gotVal != "pw" {
+		t.Fatalf("got %q %q", gotAcct, gotVal)
+	}
+	if strings.Contains(out+errs, "pw") {
+		t.Fatalf("value echoed: %q %q", out, errs)
+	}
+	if _, _, err := runCLI(strings.NewReader("\n"), "secret", "set", "acct", "--stdin"); err == nil {
+		t.Fatal("empty value should fail")
+	}
+}
+
+func TestSecretTestNeverPrintsValue(t *testing.T) {
+	prov := &secrets.Fake{SchemeName: "keyring",
+		Values: map[string]string{"tok": secretValue}}
+	prevB := buildResolver
+	buildResolver = func(config.Config) (*secrets.Resolver, error) {
+		return secrets.NewResolver([]secrets.Provider{prov}, time.Minute, nil), nil
+	}
+	t.Cleanup(func() { buildResolver = prevB })
+	newCLIEnv(t)
+	for _, ref := range []string{"${keyring:tok}", "keyring:tok"} {
+		out, errs, err := runCLI(strings.NewReader(""), "secret", "test", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != "ok ("+strconv.Itoa(len(secretValue))+" bytes)\n" || strings.Contains(out+errs, secretValue) {
+			t.Fatalf("out = %q err = %q", out, errs)
+		}
+	}
+	_, _, err := runCLI(strings.NewReader(""), "secret", "test", "keyring:missing")
+	if err == nil || strings.Contains(err.Error(), secretValue) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSecretTestSet(t *testing.T) {
+	prov := &secrets.Fake{SchemeName: "op-env",
+		Sets: map[string]map[string]string{"envid": {"A": secretValue, "B": "x"}}}
+	prevB := buildResolver
+	buildResolver = func(config.Config) (*secrets.Resolver, error) {
+		return secrets.NewResolver([]secrets.Provider{prov}, time.Minute, nil), nil
+	}
+	t.Cleanup(func() { buildResolver = prevB })
+	newCLIEnv(t)
+	out, _, err := runCLI(strings.NewReader(""), "secret", "test", "op-env:envid")
+	if err != nil || out != "ok (2 variables)\n" {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+}
+
+func TestTrimOneNewline(t *testing.T) {
+	for in, want := range map[string]string{"pw\n": "pw", "pw\r\n": "pw", "pw\n\n": "pw\n", "pw": "pw", "": ""} {
+		if got := trimOneNewline(in); got != want {
+			t.Errorf("trimOneNewline(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The token file is written only after it is gitignored: a .gitignore
+// failure leaves no token file behind, and a rerun after fixing it works.
+func TestApplyGitignoreFailureWritesNoTokenFile(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	gi := filepath.Join(e.project, ".gitignore")
+	if err := os.Mkdir(gi, 0o700); err != nil { // unreadable as a file
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err == nil || exitCode(err) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".mcp.json written although it could not be gitignored (stat err = %v)", err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil && strings.Contains(err.Error(), "--force") {
+		t.Fatalf("rerun hit foreign entry: %v", err)
+	}
+	if err := os.Remove(gi); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+}
+
+func TestApplySetManagedFailureRollsBack(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	prev := setManaged
+	setManaged = func(*control.Client, string, []string) error { return errors.New("boom") }
+	_, _, err := e.run("apply", "--project", e.project)
+	setManaged = prev
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "rerun") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf(".mcp.json should be rolled back, stat err = %v", err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+}
+
+func TestRemoveWriteFailureKeepsProfile(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	mcp := filepath.Join(e.project, ".mcp.json")
+	if err := os.WriteFile(mcp, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("remove", "--project", e.project); err == nil || exitCode(err) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+	out, _, _ := e.run("status", "--json")
+	if !strings.Contains(out, `"gh"`) {
+		t.Fatalf("profile should still exist: %s", out)
+	}
+}
+
+func TestRemoveMissingHarnessFileWarns(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.project, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, errs, err := e.run("remove", "-q", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errs, "warning: ") || !strings.Contains(errs, "not found") || !strings.Contains(errs, "gh") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+func TestDaemonCommandExitsCleanlyOnCancel(t *testing.T) {
+	e := newCLIEnv(t)
+	cfgPath := filepath.Join(e.dirs.Config, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("listen = \"127.0.0.1:0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := newRootCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"daemon", "--config", cfgPath})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	client := control.NewClient(e.dirs.SocketPath())
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := client.Status(); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("daemon not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if exitCode(err) != 0 {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("daemon did not stop")
+	}
+}

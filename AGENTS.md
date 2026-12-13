@@ -1,0 +1,169 @@
+# AGENTS.md
+
+## Project overview
+
+keyhole is a Go MCP proxy daemon with a client CLI in the same binary. It resolves `${scheme:ref}` secret references from password managers (1Password, OS keyring) after a GUI approval, runs or proxies MCP servers, and exposes per-project profiles as local Streamable HTTP endpoints.
+Module: `github.com/mahe-fi/keyhole`. Platforms: linux and darwin (amd64, arm64) only.
+Design rationale lives in [documentation/adr/](documentation/adr/README.md); current architecture in [documentation/architecture.md](documentation/architecture.md).
+
+## Setup
+
+Run `make setup` first. It enables the git hooks in `.githooks/`. Requires Go (see `go.mod`).
+
+## Layout
+
+```
+cmd/keyhole/        cobra root command; one file per subcommand
+internal/version/   build version (ldflags)
+internal/paths/     platform config/state/runtime directories
+internal/config/    daemon TOML config (defaults, validation)
+internal/subst/     ${scheme:ref} secret reference parsing and expansion
+internal/secrets/   secret Value (redacted), provider registry, TTL-cached Resolver, test Fake
+internal/secrets/onepassword/  1Password provider (op, op-env) over the official SDK
+internal/secrets/keyring/  OS keyring provider (keyring scheme, service "keyhole")
+internal/spec/      keyhole.json model, validation, hashing, env assembly (Resolve)
+internal/approval/  in-memory GUI approval gate, executable pinning, CLI queue
+internal/harden/    daemon self-hardening: non-dumpable/deny attach, no core dumps
+internal/service/   systemd user unit and launchd agent install/uninstall/status
+internal/upstream/  MCP client connections to backends (stdio process, Streamable HTTP with injected headers)
+internal/backend/   backend manager: lazy start, per-profile isolation, sharing, idle stop, crash restart
+internal/proxy/     per-(profile, server) MCP server: mirroring, forwarding, elicitation translation, progress
+internal/dataplane/ local Streamable HTTP data plane: routing, bearer token, Host/Origin checks, stateless/stateful routing
+internal/profile/   profile store (specs with refs, endpoint token, lifecycle), ids, diff, prune
+internal/control/   control API over the Unix socket (peer-UID check), its types and Go client
+internal/daemon/    daemon.Run: wires everything, apply/remove/prune, lifecycle, sd_notify
+internal/harness/   harness emitter interface, registry, gitignore helper
+internal/harness/claudecode/  Claude Code .mcp.json emitter
+internal/harness/codex/  Codex .codex/config.toml emitter
+internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
+internal/testutil/  shared test helpers (BuildTestServer, ShortTempDir)
+test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server
+documentation/      architecture.md and adr/
+vendor/             vendored Go dependencies (generated, never hand-edited)
+release/            semantic-release config and lockfile-pinned Node tooling (release workflow only)
+scripts/            test-hooks.sh, build-release.sh (release build + package)
+.githooks/          commit-msg, pre-commit (POSIX sh)
+.github/workflows/  ci.yml, release.yml
+.claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
+```
+
+Update this section whenever a package or directory is added or removed.
+
+## Make targets
+
+- `make setup`: enable git hooks.
+- `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
+- `make test`: `go test -race ./...`.
+- `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
+- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync).
+- `make vendor`: `go mod tidy && go mod vendor`.
+- `make fmt`: gofmt the tree (excluding `vendor/`).
+- `make hooks-test`: test the commit-msg hook.
+- `make release-snapshot`: build and package a host-platform release archive (`scripts/build-release.sh`).
+
+## Testing rules
+
+- TDD: write the failing test first, watch it fail, then implement.
+- `go test -short ./...` runs in pre-commit and must stay under about 20 s.
+- Build tag `integration`: slower tests that spawn processes or sockets; run in CI.
+- The `[testing]` config table (`fake_approver`, `fake_provider`) exists only in binaries built with `-tags integration` (`internal/config/testing_integration.go`, `cmd/keyhole/testing_integration.go`); normal and release builds reject it. Never add the tag to `make build` or `scripts/build-release.sh`. `test/e2e` builds its own tagged binary and isolates `HOME` and `XDG_*`, so it never touches the real keyring or shows a dialog.
+- Build tag `manual`: tests needing a real 1Password account, keyring or GUI; never run in CI.
+- Manual check, Linux, before each release that touches `internal/harden` or `internal/secrets/onepassword` (ADR 0012): `keyhole secret test` resolves in the unhardened CLI, so it does not cover this. With the 1Password desktop app unlocked and `[providers.onepassword] auth = "desktop"`, run the hardened daemon twice: once from a terminal (`make build && bin/keyhole daemon`) and once as the installed service (`keyhole service install`). Each time confirm it is hardened (`cat /proc/$(pgrep -f 'keyhole daemon')/environ` fails with permission denied), then `keyhole apply` a project whose server uses an `op://` reference and make one request to it. Pass: the daemon is hardened as above; 1Password's authorization prompt appears at the same moment as the daemon's info line `asking 1Password to authorize keyhole` with `"scheme":"op"` (and a `"hint"`); the prompt names "Unknown Application", the terminal app (for example Konsole) or keyhole, and you record which; and after approving it the server starts with the resolved value. Also deny the prompt once: further requests within 60 s fail with "1Password authorization was denied; keyhole asks again after <time>" without a new prompt, the daemon log has one `backend start failed` warning, and `keyhole status --flush-secrets` makes the next request prompt again. Record the result (date, 1Password version, the name the prompt showed from the terminal and as the service) in the pull request.
+- OS-specific code uses `//go:build linux` / `//go:build darwin`; other platforms get stubs returning `errors.ErrUnsupported`.
+
+## Secret-handling rules
+
+- Secrets are never written to disk and never logged.
+- Every value leaving a provider is a `secrets.Value`; its `String()`, `GoString()`, `Format` and `LogValue()` print `[REDACTED]`. Only `Value.Reveal()` returns plaintext.
+- Plaintext appears only in:
+  - child env assembly (`spec.Resolve`: command, args, env, cwd) and the backend process it starts;
+  - the HTTP header injection RoundTripper (`upstream/headers.go`);
+  - the provider's own code;
+  - `upstream.Connect`, which reveals the URL for the transport, and `sanitize`/`urlSecretForms`, which reveal it to redact it from errors;
+  - `Resolved.SharedKey`, which hashes revealed values;
+  - the 1Password service-account token, which `keyring.Lookup` returns to `onepassword.TokenLookup` as a `string` (the one exception to "return `secrets.Value`");
+  - `keyhole secret test`, which reveals a value only to print its length.
+  Any new place is a design change: add it here and to `documentation/architecture.md`.
+- Never put secret values in errors, test output or fixtures.
+
+## How to add a secret provider
+
+1. Create `internal/secrets/<name>/` implementing the provider interface from `internal/secrets`; return `secrets.Value`, never `string`.
+2. Register its reference scheme (`<name>` in `${<name>:ref}`) with the substitution registry.
+3. Add unit tests (fake backend) plus a `manual`-tagged test for the real service.
+4. Update `documentation/architecture.md` and `README.md`; add an ADR if the choice is significant.
+
+## How to add a harness emitter
+
+1. Create `internal/harness/<name>/` implementing the `Emitter` interface from `internal/harness`.
+2. The emitted file contains only localhost URLs and the endpoint token, never secrets; the client gitignores it.
+3. Register it, add golden-file tests, and add a `--harness` value in `cmd/keyhole`.
+4. Update `documentation/architecture.md` and `README.md`.
+
+## Dependencies
+
+- Dependencies are vendored (ADR 0013). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
+- Never hand-edit `vendor/`. CI fails if `vendor/` differs from `go.mod`/`go.sum`.
+- `go.mod`: the `go` directive is major.minor only (`go 1.27`); the exact toolchain is the `toolchain` directive (`toolchain go1.27.5`). CI's setup-go reads the `toolchain` line. Bump the toolchain there, never in the `go` line.
+
+## Node (release tooling only)
+
+- Node is used only by the release workflow, to run semantic-release. keyhole itself, its build and its tests never need Node.
+- Versions are pinned exactly and enforced:
+  - Node: `release/.nvmrc` (read by nvm locally and by `actions/setup-node` in CI), repeated as `engines.node` in `release/package.json`.
+  - pnpm: `packageManager` in `release/package.json` (`pnpm@<version>+sha512.<hash>`; pnpm switches to that exact, hash-checked version), repeated as `engines.pnpm`.
+  - `engineStrict: true` in `release/pnpm-workspace.yaml`, so any other Node or pnpm version fails the install.
+  - semantic-release and its plugins: exact versions in `release/package.json`, locked in `release/pnpm-lock.yaml`; CI runs `pnpm install --frozen-lockfile`. pnpm does not run dependency build scripts unless allowed.
+- Locally: install Node with [nvm](https://github.com/nvm-sh/nvm) and pnpm with `npm install -g pnpm`, then `cd release && nvm install && pnpm install --frozen-lockfile`. Dry run: `GITHUB_TOKEN=$(gh auth token) pnpm exec semantic-release --dry-run --no-ci --branches <branch>`.
+- To update: change `.nvmrc` and `engines.node` together; `pnpm self-update <version>` for pnpm (then match `engines.pnpm`); `pnpm add --save-exact <pkg>@<version>` for tooling. Commit `package.json` and `pnpm-lock.yaml` together. `release/node_modules/` is gitignored.
+
+## GitHub Actions
+
+- Use only the newest release of each action, pinned to its full commit SHA with the version as a comment: `uses: actions/checkout@<40-hex sha> # v7.0.1`. Never reference a tag or branch.
+- Resolve the SHA from the release tag (dereference annotated tags): `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, then `gh api repos/<owner>/<repo>/git/tags/<sha>` when the object type is `tag`.
+- Prefer official `actions/*` actions. Do not add wrapper actions that install unpinned packages at run time; pin such tools in a lockfile instead.
+- When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
+
+## Review process
+
+Every change is reviewed by an independent reviewer before it is pushed to a branch others build on, before a pull request leaves draft, and before merging: a human, or a separate agent session that did not write the change and starts without the author's conversation. Pushing to a draft pull request only to run CI (for example the macOS jobs) is fine; the review still happens before the change is marked ready. Self-review and green CI do not replace it. This applies to small follow-up fixes as much as to features.
+
+In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`). It cannot use the edit tools, and its instructions limit Bash to read-only and verification commands, except for writing its report to a file outside the repository when the caller names one (Bash itself can still write, so read-only rests on that instruction). It is pinned to the `opus` model; move it to a stronger model when one becomes available. This section is its checklist. In other harnesses, or by hand, follow the same steps.
+
+1. **Scope.** Before starting, write down the base commit's full SHA as `BASE` (`git rev-parse HEAD`), so it survives across shells and sessions; for a whole pull request run `git fetch origin` and use `BASE=$(git merge-base origin/main HEAD)`. The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
+2. **Package.** Give the reviewer the change as a file, not pasted text: `git log --oneline BASE..HEAD`, `git diff --stat BASE..HEAD` and `git diff -U10 BASE..HEAD -- ':!vendor'`, plus the requirement being implemented. Review dependency bumps through `go.mod`/`go.sum` and the release notes of the bumped module, not the full `vendor/` diff.
+3. **What the reviewer checks.**
+   - The change does what was asked, and nothing that was not.
+   - Secret-handling rules (above): no plaintext outside the allowed places, nothing secret in errors, logs, tests or fixtures.
+   - Security boundaries: the approval gate covers every path that resolves secrets or starts a local process; the data plane, control socket and harness files stay as documented.
+   - Tests: written first, fail without the change, exercise behaviour rather than grep source, cover error paths; concurrency changes pass `-race` repeatedly (`-count=50`).
+   - CI and release changes: actions pinned per the GitHub Actions rules, every pinned SHA matches its tag, the workflow still reaches the release path it is meant to.
+   - Docs updated per the documentation rules, and accurate.
+4. **Findings** are graded Critical, Important or Minor, each with file:line, a concrete failure scenario and a suggested fix. The reviewer also states what it verified clean and which commands it ran, with their results, and lists out-of-scope observations separately. Critical and Important are fixed before the change is pushed for others to build on, marked ready or merged. Minor ones are fixed or listed in the pull request description.
+5. **Fixes are re-reviewed.** A fix round gets its own review of the fix range only (`FIX_BASE..HEAD`), checking that each finding is resolved and nothing new broke. A reviewer's out-of-scope observations are recorded in the pull request, not folded into the fix.
+6. **Before merging to `main`,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging triggers a release, so this review also confirms the release workflow is ready.
+7. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and manual checks still to do.
+
+Documentation-only typo fixes may skip steps 1–5; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
+
+## Commit rules
+
+- Conventional Commits only: `<type>(<scope>)!: <description>` with types feat, fix, perf, refactor, docs, test, build, ci, chore, revert, style. The `commit-msg` hook enforces it.
+- Never use `--no-verify`; never bypass hooks.
+- Never hand-edit versions, tags or a changelog. semantic-release creates them from commit messages.
+
+## Documentation maintenance
+
+- `README.md` and `documentation/architecture.md` describe the current state only. No history, no account of the decision process, no alternatives. Rewrite them in place.
+- The decision trail lives only in ADRs and version history (commits, tags, release notes).
+- Changes to architecture, control API, config schema, reference syntax or secret flow update `architecture.md` in the same commit.
+- Significant or hard-to-reverse decisions add an ADR (Status/Context/Decision/Consequences, at most one page). Once an ADR is on `main` it is never rewritten, only superseded (`Superseded by NNNN`); an ADR that exists only on an unmerged branch is edited in place; `documentation/adr/README.md` is the index.
+- User-visible changes update `README.md`. Dev-workflow changes update `AGENTS.md`.
+
+## Definition of done
+
+- Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet`, gofmt and `make lint` clean.
+- No secrets in code, logs or tests.
+- Docs updated per the rules above.
+- Independently reviewed per the review process, with Critical and Important findings fixed and re-reviewed.
+- Final message lists which docs were touched, or says why none apply.

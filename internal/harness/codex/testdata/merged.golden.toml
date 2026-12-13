@@ -1,0 +1,23 @@
+model = 'o3'
+
+[mcp_servers]
+[mcp_servers.db]
+startup_timeout_sec = 90
+url = 'http://127.0.0.1:7317/p/proj-1234abcd/db/mcp'
+
+[mcp_servers.db.http_headers]
+Authorization = 'Bearer TOKEN'
+
+[mcp_servers.gh]
+startup_timeout_sec = 90
+url = 'http://127.0.0.1:7317/p/proj-1234abcd/gh/mcp'
+
+[mcp_servers.gh.http_headers]
+Authorization = 'Bearer TOKEN'
+
+[mcp_servers.mine]
+command = 'x'
+
+[profiles]
+[profiles.fast]
+model = 'mini'
