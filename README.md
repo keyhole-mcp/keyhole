@@ -29,11 +29,11 @@ The agent only needs the endpoint URL and token from the harness file, so it kee
 | Block | Linux | macOS |
 | --- | --- | --- |
 | keyhole's socket, config and state | `$XDG_RUNTIME_DIR/keyhole/`, `~/.config/keyhole/`, `~/.local/state/keyhole/` | `~/Library/Application Support/keyhole/` |
-| the user service manager and session bus | `$XDG_RUNTIME_DIR/systemd/private`, `$XDG_RUNTIME_DIR/bus` | – |
+| the user service manager and session bus | `$XDG_RUNTIME_DIR/systemd/`, `$XDG_RUNTIME_DIR/bus` | `launchctl` (it can replace keyhole's agent) |
 | the keyring | the session bus (above) | the login keychain |
-| writes to service configuration | `~/.config/systemd/`, `~/.config/environment.d/` | `~/Library/LaunchAgents/` |
+| writes to service configuration | `~/.config/systemd/`, `~/.local/share/systemd/`, `~/.config/environment.d/` | `~/Library/LaunchAgents/` |
 | writes to the keyhole binary and your own `PATH` directories | e.g. `~/.local/bin`, `~/go/bin` | e.g. `/opt/homebrew/bin` |
-| inspecting other processes | own PID namespace and `/proc`, `perf_event_open` blocked (any Docker or Podman container) | no access to other processes (e.g. a VM-based container) |
+| inspecting other processes | own PID namespace and `/proc`, `perf_event_open` blocked (a default Docker or Podman container; bwrap with `--unshare-pid --proc /proc` and a seccomp filter) | no access to other processes (e.g. a VM-based container) |
 
 Why each matters is in [architecture.md](documentation/architecture.md#threat-model).
 
@@ -42,6 +42,8 @@ Why each matters is in [architecture.md](documentation/architecture.md#threat-mo
 - **Server stderr is logged.** If a server prints a secret to stderr, it lands in the daemon log. Set `log_level = "warn"` to drop server output.
 - **Memory.** The daemon blocks core dumps and debugger attach (on Linux it is non-dumpable; on macOS it denies ptrace), but not root, swap (use encrypted swap) or, on macOS, tools with `task_for_pid` access.
 - **`approval.headless = "cli"`** lets any process of your user approve requests; use it only on a headless machine.
+
+Details: [documentation/architecture.md](documentation/architecture.md#threat-model).
 
 ## Install
 
