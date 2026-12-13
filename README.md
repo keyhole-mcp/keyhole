@@ -24,25 +24,24 @@ Without a sandbox, a determined process running as your user can get at secrets 
 
 ### What a sandbox must block
 
-The agent only needs the endpoint URL and token from the harness file, so it can lose everything below and still use its servers. Deny the agent:
+The agent only needs the endpoint URL and token from the harness file, so it keeps working with all of this blocked. Deny the agent (default paths shown):
 
 | Block | Linux | macOS |
 | --- | --- | --- |
-| keyhole's control socket | `$XDG_RUNTIME_DIR/keyhole/` | `~/Library/Application Support/keyhole/` |
-| keyhole's config and state | `~/.config/keyhole/`, `~/.local/state/keyhole/` | `~/Library/Application Support/keyhole/` |
-| writes to the service file and the keyhole binary | `~/.config/systemd/user/keyhole.service` | `~/Library/LaunchAgents/fi.mahe.keyhole.plist` |
-| the keyring | the session bus `$XDG_RUNTIME_DIR/bus` | the login keychain |
-| the user service manager (it can redirect the approval dialog to another display) | `$XDG_RUNTIME_DIR/systemd/private` | – |
-| writes to your own directories on the daemon's `PATH`; a swapped binary asks again but is easy to approve by mistake | e.g. `~/.local/bin`, `~/go/bin` | e.g. `/opt/homebrew/bin` |
-| other processes, including `perf_event_open` | a separate PID namespace (any container; `bwrap --unshare-pid` with its own `/proc`) and a seccomp filter (Docker and Podman block it by default) | – |
+| keyhole's socket, config and state | `$XDG_RUNTIME_DIR/keyhole/`, `~/.config/keyhole/`, `~/.local/state/keyhole/` | `~/Library/Application Support/keyhole/` |
+| the user service manager and session bus | `$XDG_RUNTIME_DIR/systemd/private`, `$XDG_RUNTIME_DIR/bus` | – |
+| the keyring | the session bus (above) | the login keychain |
+| writes to service configuration | `~/.config/systemd/`, `~/.config/environment.d/` | `~/Library/LaunchAgents/` |
+| writes to the keyhole binary and your own `PATH` directories | e.g. `~/.local/bin`, `~/go/bin` | e.g. `/opt/homebrew/bin` |
+| inspecting other processes | own PID namespace and `/proc`, `perf_event_open` blocked (any Docker or Podman container) | no access to other processes (e.g. a VM-based container) |
+
+Why each matters is in [architecture.md](documentation/architecture.md#threat-model).
 
 ### Known limits
 
 - **Server stderr is logged.** If a server prints a secret to stderr, it lands in the daemon log. Set `log_level = "warn"` to drop server output.
 - **Memory.** The daemon blocks core dumps and debugger attach (on Linux it is non-dumpable; on macOS it denies ptrace), but not root, swap (use encrypted swap) or, on macOS, tools with `task_for_pid` access.
 - **`approval.headless = "cli"`** lets any process of your user approve requests; use it only on a headless machine.
-
-Details: [documentation/architecture.md](documentation/architecture.md#threat-model).
 
 ## Install
 
