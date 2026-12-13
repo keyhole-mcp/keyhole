@@ -263,3 +263,60 @@ func testGitEnv() []string {
 	}
 	return append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 }
+
+// TestTrackedWarningIgnoresInheritedRepoEnv checks that the tracked check
+// finds the project's own repository whatever GIT_* variables keyhole
+// inherits: every variable git itself treats as repository-local
+// (git rev-parse --local-env-vars) and the ones that change discovery.
+func TestTrackedWarningIgnoresInheritedRepoEnv(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := append(strings.Fields(string(out)), "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", root}, args...)...)
+		cmd.Env = testGitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(project, ".mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "project/.mcp.json")
+	bogus := map[string]string{
+		"GIT_CONFIG_COUNT":        "1",
+		"GIT_CONFIG_KEY_0":        "core.bogus",
+		"GIT_CONFIG_VALUE_0":      "x",
+		"GIT_CONFIG_PARAMETERS":   "'unterminated",
+		"GIT_IMPLICIT_WORK_TREE":  "0",
+		"GIT_NO_REPLACE_OBJECTS":  "1",
+		"GIT_REPLACE_REF_BASE":    "refs/bogus/",
+		"GIT_NAMESPACE":           "bogus",
+		"GIT_CEILING_DIRECTORIES": root,
+	}
+	for _, v := range vars {
+		t.Run(v, func(t *testing.T) {
+			val, ok := bogus[v]
+			if !ok {
+				val = filepath.Join(t.TempDir(), "nonexistent")
+			}
+			t.Setenv(v, val)
+			_, err := harness.EnsureGitignored(project, ".mcp.json")
+			if !errors.Is(err, harness.ErrTracked) {
+				t.Fatalf("with %s set: want ErrTracked, got %v", v, err)
+			}
+		})
+	}
+}

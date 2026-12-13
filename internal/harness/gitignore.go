@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -115,13 +116,25 @@ func gitTracked(projectDir, relPath string) (tracked, known bool, err error) {
 	return code == 0, true, nil
 }
 
-// isRepoEnv reports whether kv is an environment variable that redirects git
-// to another repository.
+// repoEnv lists the environment variables that tie git to a repository or
+// change how it finds one: git's own repository-local list (git rev-parse
+// --local-env-vars), plus GIT_NAMESPACE and GIT_CEILING_DIRECTORIES.
+var repoEnv = []string{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+	"GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+	"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+	"GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES",
+}
+
+// isRepoEnv reports whether kv is an environment variable that ties git to
+// another repository or changes how it finds the project's repository, so
+// the tracked check would answer for the wrong one or not at all. The
+// GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs go with GIT_CONFIG_COUNT.
 func isRepoEnv(kv string) bool {
-	for _, p := range []string{"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_COMMON_DIR=", "GIT_PREFIX="} {
-		if strings.HasPrefix(kv, p) {
-			return true
-		}
+	name, _, _ := strings.Cut(kv, "=")
+	if strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
+		return true
 	}
-	return false
+	return slices.Contains(repoEnv, name)
 }
