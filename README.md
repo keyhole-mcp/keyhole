@@ -244,7 +244,7 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 
 **Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. If `.gitignore` cannot be updated, it writes nothing. It warns when git tracks the harness file.
 
-**Profiles and endpoints.** Each project directory gets a profile, `<project>-<hash>`. Each server is served at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` (the port is `listen`) with a bearer token. URLs and tokens survive daemon restarts; moving the project directory creates a new endpoint. Servers start on the first request, stop after `backend_idle` and restart with backoff after a crash.
+**Profiles and endpoints.** Each project directory gets a profile, `<project>-<hash>`. Each server is served at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` (`127.0.0.1:7317` is the default `listen`) with a bearer token. URLs and tokens survive daemon restarts; moving the project directory creates a new endpoint. Servers start on the first request, stop after `backend_idle` and restart with backoff after a crash.
 
 ### Claude Code
 
@@ -296,7 +296,7 @@ A project setup script simply runs `keyhole apply` (add `--harness codex` for Co
 
 1. Run `keyhole apply`, or connect the harness; the request waits.
 2. In a second terminal, `keyhole approvals list` shows the pending id.
-3. `keyhole approve <id>` or `keyhole deny <id>` within `timeouts.approval`; an unanswered request is denied.
+3. `keyhole approve <id>` or `keyhole deny <id>` within `timeouts.approval`; an unanswered request fails with `approval timed out`.
 
 This mode gives no protection against an unsandboxed agent, which can run the same commands.
 
