@@ -210,6 +210,12 @@ func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
+	// Drop GIT_DIR, GIT_INDEX_FILE and the like that a git hook exports.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -480,5 +486,21 @@ func TestE2ECodexFlow(t *testing.T) {
 		if len(f.MCPServers) != 0 {
 			t.Errorf("entries remain after remove: %s", b)
 		}
+	}
+}
+
+// A git hook that runs these tests exports GIT_DIR and GIT_INDEX_FILE for
+// its own repository; the helper must not act on it.
+func TestGitHelperIgnoresInheritedRepoVariables(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.git")
+	t.Setenv("GIT_DIR", outside)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "index"))
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Fatalf("git init did not create %s/.git: %v", dir, err)
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Fatal("git init used the inherited GIT_DIR")
 	}
 }
