@@ -87,8 +87,8 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	}
 	// Ignore the file before it exists, so the token never sits in an
 	// un-ignored file.
-	if err := ensureIgnored(cmd, project, path); err != nil {
-		return fmt.Errorf("add %s to .gitignore: %w (nothing written)", path, err)
+	if err := ensureIgnored(cmd, project, path, cf.quiet); err != nil {
+		return fmt.Errorf("make git ignore %s: %w (nothing written)", path, err)
 	}
 	prevData, prevErr := os.ReadFile(path)
 	managed, err := em.Write(path, entries, resp.Managed, force)
@@ -136,9 +136,10 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 // setManaged records the emitted names; tests replace it.
 var setManaged = func(c *control.Client, id string, names []string) error { return c.SetManaged(id, names) }
 
-// ensureIgnored adds the generated file to the project's .gitignore.
-// Problems that concern the token leaking into git are warnings.
-func ensureIgnored(cmd *cobra.Command, project, path string) error {
+// ensureIgnored adds the generated file to the project's .gitignore, or,
+// for a file outside the project, to the info/exclude of the git repository
+// it is in. Problems that concern the token leaking into git are warnings.
+func ensureIgnored(cmd *cobra.Command, project, path string, quiet bool) error {
 	warn := func(format string, a ...any) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: "+format+"\n", a...)
 	}
@@ -148,7 +149,17 @@ func ensureIgnored(cmd *cobra.Command, project, path string) error {
 	}
 	rel, err := filepath.Rel(project, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		warn("%s is outside the project; not adding it to .gitignore (it contains an endpoint token)", path)
+		ex, changed, err := harness.EnsureExcluded(abs)
+		switch {
+		case errors.Is(err, harness.ErrTracked):
+			warn("%v", err)
+		case err != nil:
+			return err
+		case ex.Root == "":
+			warn("%s is outside the project and not in a git repository; it contains an endpoint token, so keep it out of shared folders", path)
+		case changed && !quiet:
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s is outside the project; added it to %s (local to that clone, never committed)\n", path, ex.ExcludeFile)
+		}
 		return nil
 	}
 	if _, err := harness.EnsureGitignored(project, filepath.ToSlash(rel)); err != nil {

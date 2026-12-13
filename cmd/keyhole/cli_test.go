@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -474,5 +475,78 @@ func TestDaemonCommandExitsCleanlyOnCancel(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("daemon did not stop")
+	}
+}
+
+// initGitRepo creates a git repository in a new directory and returns its
+// path, with symlinks resolved. It skips the test when git is missing.
+func initGitRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "init", "-q")
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	return dir
+}
+
+// A harness file written outside the project into another repository is
+// ignored through that repository's info/exclude, not its .gitignore.
+func TestApplyOutInOtherRepoIsExcluded(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	other := initGitRepo(t)
+	out := filepath.Join(other, "tools", ".mcp.json")
+	_, errs, err := e.run("apply", "--project", e.project, "--out", out)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errs)
+	}
+	exclude := filepath.Join(other, ".git", "info", "exclude")
+	b, err := os.ReadFile(exclude)
+	if err != nil || !strings.Contains(string(b), "\n/tools/.mcp.json\n") {
+		t.Fatalf("exclude = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(other, ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("other repo's .gitignore touched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("project .gitignore touched: %v", err)
+	}
+	if !strings.Contains(errs, exclude) || strings.Contains(errs, "warning") {
+		t.Fatalf("stderr = %q", errs)
+	}
+	// Quiet and unchanged: nothing printed.
+	if _, errs, err := e.run("apply", "-q", "--project", e.project, "--out", out); err != nil || errs != "" {
+		t.Fatalf("rerun: err=%v stderr=%q", err, errs)
+	}
+}
+
+func TestApplyOutOutsideAnyRepoWarns(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	out := filepath.Join(t.TempDir(), ".mcp.json")
+	_, errs, err := e.run("apply", "-q", "--project", e.project, "--out", out)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errs)
+	}
+	if !strings.Contains(errs, "warning: "+out+" is outside the project and not in a git repository") {
+		t.Fatalf("stderr = %q", errs)
 	}
 }
