@@ -267,3 +267,54 @@ func TestExcludeTrackedCheckIsLiteral(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A pathspec mode exported by the user's shell conflicts with the literal
+// tracked check; keyhole drops it.
+func TestPathspecEnvIsDropped(t *testing.T) {
+	needGit(t)
+	for _, v := range []string{"GIT_ICASE_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS"} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv(v, "1")
+			repo := realTempRepo(t)
+			if _, err := harness.EnsureGitignored(repo, ".mcp.json"); err != nil {
+				t.Fatalf("EnsureGitignored: %v", err)
+			}
+			if _, _, err := harness.EnsureExcluded(filepath.Join(repo, "x.json")); err != nil {
+				t.Fatalf("EnsureExcluded: %v", err)
+			}
+		})
+	}
+}
+
+// A name starting with ':' is a file name, not pathspec magic.
+func TestExcludeColonName(t *testing.T) {
+	needGit(t)
+	repo := realTempRepo(t)
+	for i := 0; i < 2; i++ {
+		if _, _, err := harness.EnsureExcluded(filepath.Join(repo, ":x.json")); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if strings.Count(string(b), "/:x.json\n") != 1 {
+		t.Fatalf("exclude = %q", b)
+	}
+}
+
+// When a negation keeps winning, reruns warn again but add no duplicates.
+func TestExcludeNegationNoDuplicates(t *testing.T) {
+	needGit(t)
+	repo := realTempRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("!/x.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, _, err := harness.EnsureExcluded(filepath.Join(repo, "x.json")); err == nil {
+			t.Fatalf("call %d: want error", i)
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if strings.Count(string(b), "/x.json\n") != 1 {
+		t.Fatalf("exclude = %q", b)
+	}
+}

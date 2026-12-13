@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -79,17 +80,21 @@ func EnsureExcluded(path string) (Excluded, bool, error) {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return res, false, err
 		}
-		if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
-			data = append(data, '\n')
+		line := "/" + escapePattern(rel)
+		// Already there means a negation rule wins; do not add it again.
+		if !slices.Contains(strings.Split(string(data), "\n"), line) {
+			if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
+				data = append(data, '\n')
+			}
+			data = append(data, line+"\n"...)
+			if err := os.MkdirAll(filepath.Dir(res.ExcludeFile), 0o755); err != nil {
+				return res, false, err
+			}
+			if err := os.WriteFile(res.ExcludeFile, data, 0o644); err != nil {
+				return res, false, err
+			}
+			changed = true
 		}
-		data = append(data, "/"+escapePattern(rel)+"\n"...)
-		if err := os.MkdirAll(filepath.Dir(res.ExcludeFile), 0o755); err != nil {
-			return res, false, err
-		}
-		if err := os.WriteFile(res.ExcludeFile, data, 0o644); err != nil {
-			return res, false, err
-		}
-		changed = true
 		// A negation rule in a .gitignore takes precedence over info/exclude.
 		if still, _, err := gitIgnored(top, rel); err != nil {
 			return res, changed, err

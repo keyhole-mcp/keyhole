@@ -81,7 +81,7 @@ func gitOutput(projectDir string, args ...string) (stdout string, code int, skip
 	defer cancel()
 	cmd := exec.CommandContext(ctx, git, append([]string{"-C", projectDir}, args...)...)
 	for _, kv := range os.Environ() {
-		if !isRepoEnv(kv) && !isLocaleEnv(kv) {
+		if !isRepoEnv(kv) && !isLocaleEnv(kv) && !isPathspecEnv(kv) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
@@ -111,7 +111,8 @@ func gitOutput(projectDir string, args ...string) (stdout string, code int, skip
 // gitIgnored asks git whether relPath is ignored; known is false when git
 // cannot answer (missing, not a repository).
 func gitIgnored(projectDir, relPath string) (ignored, known bool, err error) {
-	code, skip, err := runGit(projectDir, "check-ignore", "-q", "--no-index", "--", relPath)
+	// "./" keeps a leading ':' from being read as pathspec magic.
+	code, skip, err := runGit(projectDir, "check-ignore", "-q", "--no-index", "--", "./"+relPath)
 	if err != nil || skip {
 		return false, false, err
 	}
@@ -155,4 +156,12 @@ func isRepoEnv(kv string) bool {
 func isLocaleEnv(kv string) bool {
 	name, _, _ := strings.Cut(kv, "=")
 	return name == "LANGUAGE" || name == "LANG" || strings.HasPrefix(name, "LC_")
+}
+
+// isPathspecEnv reports whether kv sets a global pathspec mode
+// (GIT_LITERAL_PATHSPECS, GIT_GLOB_PATHSPECS, ...); the tracked check sets
+// its own, and git refuses two at once.
+func isPathspecEnv(kv string) bool {
+	name, _, _ := strings.Cut(kv, "=")
+	return strings.HasPrefix(name, "GIT_") && strings.HasSuffix(name, "_PATHSPECS")
 }
