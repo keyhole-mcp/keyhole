@@ -122,7 +122,9 @@ Reference it as `${keyring:github-token}`.
 
 ### 1Password
 
-Not enabled by default. Desktop-app integration (needs the 1Password desktop app, unlocked, with the SDK integration turned on, and a CGO build):
+Not enabled by default. Pick one way to authenticate.
+
+**Desktop app** (recommended): needs the 1Password desktop app, unlocked, with SDK integration turned on.
 
 ```toml
 [providers.onepassword]
@@ -131,7 +133,7 @@ auth = "desktop"
 account = "my-account-name"
 ```
 
-Service account: store the token in the keyring and point the config at it.
+**Service account:** store the token in the keyring, then point the config at it.
 
 ```
 keyhole secret set op-service-account
@@ -146,9 +148,22 @@ service_account_token_keyring_account = "op-service-account"
 
 Check a reference without starting a server: `keyhole secret test '${op://Private/GitHub/token}'`.
 
-1Password asks to authorize the keyhole daemon process for the account. On Linux the prompt does not say "keyhole": as an installed service it shows "Unknown Application", and when you run `keyhole daemon` from a terminal it names the terminal app (for example Konsole). The daemon is non-dumpable (see [What keyhole guarantees](#what-keyhole-guarantees)), so 1Password cannot read its executable path (`/proc/<pid>/exe`) to name it. You can tell the prompt is keyhole's because it appears right after keyhole's own approval dialog or a request to a server that uses an `op://` or `op-env:` reference, and the daemon log has the line `asking 1Password to authorize keyhole` (with the reference scheme and, on Linux, a hint about the prompt's name) at the same moment. The daemon logs that line at info, the default `log_level`, each time it opens a new 1Password connection, which normally makes 1Password prompt (one opened while 1Password still authorizes the daemon does not); with `log_level = "warn"` the line is not shown. `keyhole secret test` runs in the unhardened CLI, so its prompt names keyhole. That authorization ends after 10 minutes of inactivity or when 1Password locks, and a restarted daemon is a new process that asks again. keyhole caches resolved values in memory for `timeouts.secret_cache` (default `5m`), so repeat lookups within that time do not contact 1Password.
+**The authorization prompt.** With desktop auth, 1Password asks you to authorize the keyhole daemon. On Linux the prompt does not say "keyhole", because the hardened daemon hides its executable:
 
-If the 1Password app is not running, locked, or restarted, only the servers that need a 1Password reference fail, with an error naming the reference. The next connection tries again with a new 1Password client; the daemon needs no restart. If you deny the 1Password desktop app's own authorization prompt, keyhole stops asking for 60 seconds. The daemon has one 1Password authorization, so within that time every 1Password lookup (`op` and `op-env`, in every project) fails at once with "1Password authorization was denied; keyhole asks again after <time>"; values already in the secret cache (`timeouts.secret_cache`) are still served. The first lookup after that asks again, and so does the next one after `keyhole status --flush-secrets`. A cancelled request or a service-account error does not count as a denial.
+| keyhole runs as | 1Password shows |
+| --- | --- |
+| the installed service | "Unknown Application" |
+| `keyhole daemon` in a terminal | the terminal app, e.g. Konsole |
+| `keyhole secret test` | keyhole |
+
+To recognise it: the prompt appears right after keyhole's own approval dialog or a request to a server with an `op://` or `op-env:` reference, and the daemon log shows `asking 1Password to authorize keyhole` at the same moment (not with `log_level = "warn"`).
+
+**How often it asks.** The authorization lasts until 10 minutes of inactivity, until 1Password locks, or until the daemon restarts. Resolved values are cached for `timeouts.secret_cache` (default `5m`).
+
+**When it fails:**
+
+- 1Password not running, locked or restarted: only servers with 1Password references fail, naming the reference. The next connection retries; no daemon restart needed.
+- You deny 1Password's prompt: keyhole stops asking for 60 seconds. Meanwhile every 1Password lookup, in every project, fails with "1Password authorization was denied; keyhole asks again after <time>"; cached values still work. Run `keyhole status --flush-secrets` to be asked again at once.
 
 ## keyhole.json
 
@@ -202,8 +217,6 @@ Server names match `^[A-Za-z0-9_-]{1,64}$`. Children get a minimal environment (
 
 ## Usage
 
-Client commands (all but `secret`) talk to the running daemon over its control socket. Most take `--project <dir>` (default: the current directory). A global `--config <path>` selects the daemon config file.
-
 ```
 keyhole apply [--harness claude-code|codex] [--in keyhole.json] [--out path] [--force] [-q]
 keyhole remove [--out path]
@@ -218,11 +231,20 @@ keyhole secret test <ref>
 keyhole service install|uninstall|status
 ```
 
-`apply` validates `keyhole.json`, registers it with the daemon, asks for approval, adds the harness file to `.gitignore` and then writes it (if `.gitignore` cannot be updated, nothing is written). It prints one line per server (`✓ name url`, `✗ name denied`, `✗ name error: ...`). A stdio server whose command the daemon cannot find with its own `PATH`, or whose executable it cannot read, reports `error`, with or without secret references. So does a server with a reference whose provider is not enabled (for example `${op://...}` without `[providers.onepassword] enabled = true`); it is not offered for approval. Exit code: 0 all servers ready, 2 some denied or failed, 1 hard error. Warnings (for example a harness file tracked by git) go to stderr and do not change the exit code. `apply` is idempotent; run it whenever `keyhole.json` changes. It merges into an existing harness file and keeps unrelated entries; an entry with a name that keyhole did not write is refused unless you pass `--force`.
+All commands except `secret` and `service` talk to the running daemon. Most take `--project <dir>` (default: current directory); `--config <path>` selects the daemon config.
 
-`remove` drops the project's profile and cleans its entries from the harness file first; if the file is gone it warns with the entry names (use `--out` when `apply` used it). `status` shows profiles, running backends, providers and pending approvals; `--flush-secrets` first drops the cached secrets and a remembered 1Password denial. `prune` removes profiles whose project directory is gone or that were unused for `prune_after`; the daemon also prunes at start and hourly.
+| Command | What it does |
+| --- | --- |
+| `apply` | Validates `keyhole.json`, registers it, asks for approval, gitignores the harness file and writes it. Run it whenever `keyhole.json` changes; it is idempotent. |
+| `remove` | Drops the project's profile and removes its entries from the harness file (pass the same `--out` as `apply`). |
+| `status` | Shows profiles, running servers, providers and pending approvals. `--flush-secrets` clears cached secrets and a remembered 1Password denial. |
+| `prune` | Removes profiles (not files) whose project directory is gone or that were unused for `prune_after`. The daemon also prunes at start and hourly. |
 
-A profile is identified as `<project basename>-<8 hex of the sha256 of its real path>`, so moving a project creates a new profile. Endpoints live at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` and need `Authorization: Bearer <token>`. URLs and tokens survive daemon restarts, so emitted files stay valid. Backends start on the first request and stop after `backend_idle`; a crashed backend restarts on the next request with backoff.
+**`apply` output.** One line per server: `✓ name url`, `✗ name denied` or `✗ name error: ...`. A server fails with `error` when the daemon cannot find or read its command, or when it uses a reference whose provider is not enabled. Exit code: `0` all ready, `2` some denied or failed, `1` hard error. Warnings go to stderr, even with `-q`, and do not change the exit code; read them, since one says git tracks the harness file and its endpoint token.
+
+**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. If `.gitignore` cannot be updated, it writes nothing. It warns when git tracks the harness file.
+
+**Profiles and endpoints.** Each project directory gets a profile, `<project>-<hash>`. Each server is served at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` (`127.0.0.1:7317` is the default `listen`) with a bearer token. URLs and tokens survive daemon restarts; moving the project directory creates a new endpoint. Servers start on the first request, stop after `backend_idle` and restart with backoff after a crash.
 
 ### Claude Code
 
@@ -257,11 +279,26 @@ A project setup script simply runs `keyhole apply` (add `--harness codex` for Co
 
 ## Approval
 
-Every local (stdio) server must be approved before the daemon starts it, whether or not it references secrets; a remote HTTP server needs approval only when it references secrets. A stdio server without references gets the same dialog, which says "no secret references". Expect one dialog per stdio server after each daemon start. The dialog (`osascript` on macOS, `zenity` or `kdialog` on Linux) shows the project directory, server, profile, full command and arguments, working directory, the resolved executable path with its SHA-256, every env var and header with its references by name, `envFrom` entries and the list of secrets. It never shows values. Launchers and interpreters (`npx`, `uvx`, `node`, `python`, `sh`, `docker`, ...) and environment variables that change what runs (`PATH`, `LD_*`, `NODE_OPTIONS`, ...) are flagged because the executable hash cannot pin the code they run.
+**What needs approval:** every local (stdio) server, whether or not it uses secrets, and every remote server that uses secrets. Expect one dialog per such server after each daemon start.
 
-Approval is keyed by profile, server, spec hash and executable hash, so a changed spec or a changed binary asks again. Approvals are held in daemon memory only: after a restart or new login each server is approved again (at `apply`, or at the first connection for stored profiles). The dialog waits `timeouts.approval`. After `approval.max_denials` denials (default 3) of the same spec, or of the same project and server, further requests are denied without a dialog. `keyhole approvals list` shows what is approved and pending; `keyhole approvals revoke <server>` withdraws an approval and stops that backend.
+**The dialog shows** the project, server, full command and arguments, working directory, executable path and SHA-256, and every secret reference by name. It never shows values. It flags launchers and interpreters (`npx`, `uvx`, `node`, `python`, `sh`, `docker`, ...) and variables such as `PATH`, `LD_*` or `NODE_OPTIONS`, because the executable hash cannot pin the code they run.
 
-Without a display (SSH, headless) requests are denied. Set `approval.headless = "cli"` to queue them instead and answer from a terminal: `keyhole approvals list` shows the pending ids, then `keyhole approve <id>` or `keyhole deny <id>`. `keyhole apply` blocks while its request waits, so answer from a second terminal within `timeouts.approval`; an unanswered request is denied. That mode gives no protection against an unsandboxed agent, which can run the same command.
+**When it asks again:**
+
+- the server's spec or its binary changed;
+- the daemon restarted or you logged in again (approvals live only in memory); the dialog then appears at the next `apply` or the harness's first connection.
+
+**Limits.** The dialog waits `timeouts.approval`. After `approval.max_denials` denials (default 3) of the same server, further requests are denied without a dialog.
+
+**Managing approvals:** `keyhole approvals list` shows approved and pending servers; `keyhole approvals revoke <server>` withdraws an approval and stops the server.
+
+**Without a display** (SSH, headless) requests are denied. To approve from a terminal instead, set `approval.headless = "cli"`:
+
+1. Run `keyhole apply`, or connect the harness; the request waits.
+2. In a second terminal, `keyhole approvals list` shows the pending id.
+3. `keyhole approve <id>` or `keyhole deny <id>` within `timeouts.approval`; an unanswered request fails with `approval timed out`.
+
+This mode gives no protection against an unsandboxed agent, which can run the same commands.
 
 ## Troubleshooting
 
