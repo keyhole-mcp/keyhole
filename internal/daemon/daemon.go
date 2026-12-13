@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -81,6 +82,7 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 		d.resolver = secrets.NewResolver(deps.Providers, time.Duration(cfg.Timeouts.SecretCache), d.now)
 	} else {
 		onepassword.TokenLookup = keyring.Lookup
+		onepassword.PromptHint = onepassword.HardenedPromptHint(runtime.GOOS)
 		r, err := secrets.Build(cfg)
 		if err != nil {
 			return err

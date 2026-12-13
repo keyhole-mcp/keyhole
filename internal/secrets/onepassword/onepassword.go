@@ -58,11 +58,25 @@ type lazy struct {
 	deniedUntil time.Time
 }
 
-// promptLogMessage is logged when keyhole is about to make 1Password show
-// its authorization prompt, so the user can match the prompt to keyhole.
-// The hardened daemon cannot be inspected, so 1Password names it "Unknown
-// Application" or, when the daemon runs from a terminal, that terminal.
-const promptLogMessage = `asking 1Password to authorize keyhole; its prompt may name "Unknown Application" or the terminal that started the daemon`
+// promptLogMessage is logged each time keyhole creates a desktop-auth
+// client, which normally makes 1Password show its authorization prompt, so
+// the user can match the prompt to keyhole.
+const promptLogMessage = "asking 1Password to authorize keyhole"
+
+// PromptHint, when not empty, is added to the prompt log line as the "hint"
+// attribute. The daemon sets it to HardenedPromptHint(runtime.GOOS); the CLI
+// leaves it empty because it is not hardened. Set it before resolving.
+var PromptHint string
+
+// HardenedPromptHint is the hint for the hardened daemon on goos. On Linux
+// 1Password cannot read the non-dumpable daemon's /proc/<pid>/exe, so its
+// prompt does not name keyhole; elsewhere there is no hint.
+func HardenedPromptHint(goos string) string {
+	if goos != "linux" {
+		return ""
+	}
+	return `the prompt may name "Unknown Application" or the terminal that started the daemon`
+}
 
 // denialCooldown is how long a denied authorization is remembered.
 const denialCooldown = 60 * time.Second
@@ -110,7 +124,11 @@ func (l *lazy) acquire(ctx context.Context) (opAPI, uint64, error) {
 		token = t
 	}
 	if l.cfg.Auth == "desktop" {
-		l.logger().Info(promptLogMessage, "scheme", schemeFrom(ctx))
+		args := []any{"scheme", schemeFrom(ctx)}
+		if PromptHint != "" {
+			args = append(args, "hint", PromptHint)
+		}
+		l.logger().Info(promptLogMessage, args...)
 	}
 	api, err := l.mk(ctx, l.cfg, token)
 	if err != nil {

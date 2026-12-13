@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -174,5 +175,60 @@ func TestFactoryProvidersLogTheirScheme(t *testing.T) {
 		if len(recs) != 1 || attrs(recs[0])["scheme"] != p.Scheme() {
 			t.Fatalf("%s: records = %v, want one with scheme=%s", p.Scheme(), recs, p.Scheme())
 		}
+	}
+}
+
+// withPromptHint sets PromptHint for one test.
+func withPromptHint(t *testing.T, hint string) {
+	t.Helper()
+	old := PromptHint
+	PromptHint = hint
+	t.Cleanup(func() { PromptHint = old })
+}
+
+func TestPromptLogIsNeutralWithoutHint(t *testing.T) {
+	withPromptHint(t, "")
+	var fail atomic.Pointer[error]
+	l, h, _ := promptLazy("desktop", &fail)
+	if _, err := (&opProvider{do: l.do}).Resolve(context.Background(), "op://V/I/f"); err != nil {
+		t.Fatal(err)
+	}
+	recs := h.records()
+	if len(recs) != 1 {
+		t.Fatalf("got %d records, want 1", len(recs))
+	}
+	if recs[0].Message != "asking 1Password to authorize keyhole" {
+		t.Errorf("message = %q, want the neutral line", recs[0].Message)
+	}
+	if got := attrs(recs[0]); len(got) != 1 || got["scheme"] != "op" {
+		t.Errorf("attrs = %v, want only scheme=op (no hint unless the daemon sets one)", got)
+	}
+}
+
+func TestPromptLogCarriesHintWhenSet(t *testing.T) {
+	withPromptHint(t, "the hint")
+	var fail atomic.Pointer[error]
+	l, h, _ := promptLazy("desktop", &fail)
+	if _, err := (&opProvider{do: l.do}).Resolve(context.Background(), "op://V/I/f"); err != nil {
+		t.Fatal(err)
+	}
+	recs := h.records()
+	if len(recs) != 1 {
+		t.Fatalf("got %d records, want 1", len(recs))
+	}
+	if recs[0].Message != "asking 1Password to authorize keyhole" {
+		t.Errorf("message = %q, want the neutral line", recs[0].Message)
+	}
+	if got := attrs(recs[0]); len(got) != 2 || got["scheme"] != "op" || got["hint"] != "the hint" {
+		t.Errorf("attrs = %v, want scheme=op and hint", got)
+	}
+}
+
+func TestHardenedPromptHintOnlyOnLinux(t *testing.T) {
+	if got := HardenedPromptHint("linux"); !strings.Contains(got, "Unknown Application") {
+		t.Errorf("linux hint = %q, want it to mention \"Unknown Application\"", got)
+	}
+	if got := HardenedPromptHint("darwin"); got != "" {
+		t.Errorf("darwin hint = %q, want none", got)
 	}
 }
