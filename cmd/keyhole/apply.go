@@ -154,7 +154,7 @@ func ensureIgnored(cmd *cobra.Command, project, path string, quiet bool) error {
 		case errors.Is(err, harness.ErrTracked):
 			warn("%v", err)
 		case err != nil:
-			return err
+			warn("could not make git ignore %s (it contains an endpoint token): %v", path, err)
 		case ex.Root == "":
 			warn("%s is outside the project and not in a git repository; it contains an endpoint token, so keep it out of shared folders", path)
 		case changed && !quiet:

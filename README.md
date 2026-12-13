@@ -248,7 +248,7 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 - outside the project, in another git repository: an entry in that repository's `.git/info/exclude`, which is local to that clone and never committed;
 - outside any git repository: nothing to ignore it in, so `apply` warns.
 
-If the ignore rule cannot be written, `apply` writes nothing. It warns when git tracks the harness file.
+If the project's `.gitignore` cannot be updated, `apply` writes nothing. Outside the project, any problem (git refuses the repository, a `!` rule in its `.gitignore` overrides the exclude) is a warning. `apply` also warns when git tracks the harness file.
 
 **Profiles and endpoints.** Each project directory gets a profile, `<project>-<hash>`. Each server is served at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` (`127.0.0.1:7317` is the default `listen`) with a bearer token. URLs and tokens survive daemon restarts; moving the project directory creates a new endpoint. Servers start on the first request, stop after `backend_idle` and restart with backoff after a crash.
 

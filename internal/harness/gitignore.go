@@ -81,10 +81,12 @@ func gitOutput(projectDir string, args ...string) (stdout string, code int, skip
 	defer cancel()
 	cmd := exec.CommandContext(ctx, git, append([]string{"-C", projectDir}, args...)...)
 	for _, kv := range os.Environ() {
-		if !isRepoEnv(kv) {
+		if !isRepoEnv(kv) && !isLocaleEnv(kv) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
+	// English messages, so the "not a repository" checks below hold.
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
@@ -119,7 +121,7 @@ func gitIgnored(projectDir, relPath string) (ignored, known bool, err error) {
 // gitTracked reports whether git tracks relPath; known is false when git
 // cannot answer (missing, not a repository).
 func gitTracked(projectDir, relPath string) (tracked, known bool, err error) {
-	code, skip, err := runGit(projectDir, "ls-files", "--error-unmatch", "--", relPath)
+	code, skip, err := runGit(projectDir, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", relPath)
 	if err != nil || skip {
 		return false, false, err
 	}
@@ -147,4 +149,10 @@ func isRepoEnv(kv string) bool {
 		return true
 	}
 	return slices.Contains(repoEnv, name)
+}
+
+// isLocaleEnv reports whether kv selects the language of git's messages.
+func isLocaleEnv(kv string) bool {
+	name, _, _ := strings.Cut(kv, "=")
+	return name == "LANGUAGE" || name == "LANG" || strings.HasPrefix(name, "LC_")
 }

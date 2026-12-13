@@ -225,3 +225,45 @@ func TestExcludeRejectsNewline(t *testing.T) {
 		t.Fatal("want error for a name git patterns cannot express")
 	}
 }
+
+// git's messages are localized; recognizing "not a repository" must not
+// depend on the user's locale.
+func TestExcludeNonEnglishLocale(t *testing.T) {
+	needGit(t)
+	t.Setenv("LANGUAGE", "de")
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	if r, _, err := harness.EnsureExcluded(filepath.Join(t.TempDir(), "x.json")); err != nil || r.Root != "" {
+		t.Fatalf("outside a repo: root=%q err=%v", r.Root, err)
+	}
+	repo := realTempRepo(t)
+	if r, _, err := harness.EnsureExcluded(filepath.Join(repo, ".git", "x.json")); err != nil || r.Root != "" {
+		t.Fatalf("inside .git: root=%q err=%v", r.Root, err)
+	}
+}
+
+// A negation rule in the repository's .gitignore beats info/exclude; that
+// is reported instead of claiming the file is ignored.
+func TestExcludeOverriddenByNegation(t *testing.T) {
+	needGit(t)
+	repo := realTempRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("!/x.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := harness.EnsureExcluded(filepath.Join(repo, "x.json"))
+	if err == nil || !strings.Contains(err.Error(), "still not ignored") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The tracked check treats the name literally, not as a glob.
+func TestExcludeTrackedCheckIsLiteral(t *testing.T) {
+	needGit(t)
+	repo := realTempRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "a1x.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "add", "a1x.json")
+	if _, _, err := harness.EnsureExcluded(filepath.Join(repo, "a[1]*.json")); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+}

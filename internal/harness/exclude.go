@@ -47,18 +47,15 @@ func EnsureExcluded(path string) (Excluded, bool, error) {
 	if err != nil {
 		return Excluded{}, false, err
 	}
-	real := filepath.Join(realDir, rest)
 
-	out, _, skip, err := gitOutput(realDir, "rev-parse", "--show-toplevel")
+	// git reports the directory's place in the work tree itself, so the
+	// path's spelling (case on a case-insensitive file system) is git's.
+	out, _, skip, err := gitOutput(realDir, "rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil || skip {
 		return Excluded{}, false, err
 	}
-	top := strings.TrimSpace(out)
-	rel, err := filepath.Rel(top, real)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return Excluded{}, false, fmt.Errorf("%s is not inside the work tree %s", path, top)
-	}
-	rel = filepath.ToSlash(rel)
+	top, prefix, _ := strings.Cut(strings.TrimSuffix(out, "\n"), "\n")
+	rel := prefix + filepath.ToSlash(rest)
 	if strings.ContainsAny(rel, "\n\r") {
 		return Excluded{}, false, fmt.Errorf("%q cannot be written as a git ignore pattern", path)
 	}
@@ -93,6 +90,12 @@ func EnsureExcluded(path string) (Excluded, bool, error) {
 			return res, false, err
 		}
 		changed = true
+		// A negation rule in a .gitignore takes precedence over info/exclude.
+		if still, _, err := gitIgnored(top, rel); err != nil {
+			return res, changed, err
+		} else if !still {
+			return res, changed, fmt.Errorf("%s is still not ignored after adding it to %s; a negation rule (!) in that repository's .gitignore overrides it", path, res.ExcludeFile)
+		}
 	}
 	tracked, _, err := gitTracked(top, rel)
 	if err != nil {

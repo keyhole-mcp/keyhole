@@ -550,3 +550,28 @@ func TestApplyOutOutsideAnyRepoWarns(t *testing.T) {
 		t.Fatalf("stderr = %q", errs)
 	}
 }
+
+// When git cannot answer for the repository outside the project (here it
+// refuses it as unsafe), apply warns and still writes the file.
+func TestApplyOutGitFailureWarns(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'fatal: detected dubious ownership' >&2\nexit 128\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out := filepath.Join(t.TempDir(), ".mcp.json")
+	_, errs, err := e.run("apply", "-q", "--project", e.project, "--out", out)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errs)
+	}
+	if !strings.Contains(errs, "warning: could not make git ignore "+out) || !strings.Contains(errs, "dubious ownership") {
+		t.Fatalf("stderr = %q", errs)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatal(err)
+	}
+}
