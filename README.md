@@ -29,9 +29,9 @@ The agent only needs the endpoint URL and token from the harness file, so it kee
 | Block | Linux | macOS |
 | --- | --- | --- |
 | keyhole's socket, config and state | `$XDG_RUNTIME_DIR/keyhole/`, `~/.config/keyhole/`, `~/.local/state/keyhole/` | `~/Library/Application Support/keyhole/` |
-| the user service manager and session bus | `$XDG_RUNTIME_DIR/systemd/`, `$XDG_RUNTIME_DIR/bus` | `launchctl` (it can replace keyhole's agent) |
+| the user service manager and session bus | `$XDG_RUNTIME_DIR/systemd/`, `$XDG_RUNTIME_DIR/bus` | launchd job management, not just the `launchctl` binary |
 | the keyring | the session bus (above) | the login keychain |
-| writes to service configuration | `~/.config/systemd/`, `~/.local/share/systemd/`, `~/.config/environment.d/` | `~/Library/LaunchAgents/` |
+| writes to service configuration | `~/.config/environment.d/` and every writable path in `systemd-analyze --user unit-paths` (e.g. `~/.config/systemd/`, `~/.local/share/systemd/`) | `~/Library/LaunchAgents/` |
 | writes to the keyhole binary and your own `PATH` directories | e.g. `~/.local/bin`, `~/go/bin` | e.g. `/opt/homebrew/bin` |
 | inspecting other processes | own PID namespace and `/proc`, `perf_event_open` blocked (a default Docker or Podman container; bwrap with `--unshare-pid --proc /proc` and a seccomp filter) | no access to other processes (e.g. a VM-based container) |
 
