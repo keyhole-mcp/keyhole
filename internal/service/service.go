@@ -17,7 +17,7 @@ import (
 
 const (
 	unitName    = "keyhole.service"
-	launchLabel = "fi.mahe.keyhole"
+	launchLabel = "io.github.mahe-fi.keyhole"
 	// ImportEnvironmentCmd is the hint printed when the user systemd
 	// environment lacks the display variables the approval dialog needs.
 	ImportEnvironmentCmd = "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY"
