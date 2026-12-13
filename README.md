@@ -8,18 +8,36 @@ Supported platforms: Linux and macOS (amd64, arm64).
 
 ## What keyhole guarantees
 
-Agents run sandboxed only sometimes, so the guarantees come in two tiers.
+**Always, even if the agent is not sandboxed:**
 
-| Tier | Guarantee |
-| --- | --- |
-| Without a sandbox | keyhole never writes secrets to disk, so none reaches a file, git or a backup. A secret is resolved only for a server spec you approved in a native dialog (any change to the spec asks again), and every local server needs that approval, with or without secret references. The generated harness file holds no secret. With 1Password, other processes cannot read the vault without 1Password's per-app authorization prompt. |
-| Only with a sandbox | The backend's environment is hidden from `/proc/<pid>/environ` and `ps`. Keyring items cannot be read with `secret-tool` or `security`. The daemon binary, service unit and state files cannot be tampered with. |
+- Secrets never touch disk: not in `keyhole.json`, not in the generated harness file, not in keyhole's state.
+- A secret is resolved only for a server you approved in a native dialog. Every local server needs approval, and any change to its spec or binary asks again.
+- With 1Password, no other program can read your vault without its own 1Password authorization prompt.
 
-The sandbox tier holds only if the sandbox also denies the agent the control socket, `$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux and `~/Library/Application Support/keyhole/control.sock` on macOS, and keyhole's config and state directories. On Linux it must also deny the systemd user manager (`$XDG_RUNTIME_DIR/systemd/private`) and the session bus (`$XDG_RUNTIME_DIR/bus`): the approval dialog opens on the display named in the user manager's environment, so a process that can change that environment can send the dialog to a display it controls and click allow. Anything that can reach the socket can register a server spec, but every spawned process needs an approval dialog first, so the daemon does not start a command outside the sandbox unless you click allow. The exception is `approval.headless = "cli"`: any process of your user that reaches the socket can then approve pending requests itself. The dialog program is never taken from `PATH`: macOS runs `/usr/bin/osascript`, and Linux uses `zenity` or `kdialog` only from root-owned system directories. Backend commands are found through the daemon's `PATH`, though, which usually includes directories you own (`~/.local/bin`, `~/go/bin`, `/opt/homebrew/bin`). The sandbox should also deny the agent writes to those directories: a changed binary asks for approval again, but the dialog then shows the new path, or the same path with a new hash when the binary was overwritten in place, which is easy to approve by mistake. The loopback data plane only needs the endpoint URL and token from the harness file.
+**Only if the agent runs in a sandbox:**
 
-**Backend stderr is logged.** keyhole logs each line a backend writes to stderr at info level to the daemon log (journald on Linux, `~/Library/Logs/keyhole.log` on macOS). If a backend prints a secret to stderr, that secret ends up in the log on disk, so the "never writes secrets to disk" guarantee does not cover what a backend itself prints. Set `log_level = "warn"` to drop backend stderr.
+- The agent cannot read running servers' environments (`/proc/<pid>/environ`, `ps`).
+- The agent cannot read keyring items (`secret-tool`, `security`).
+- The agent cannot tamper with keyhole's binary, service or state.
 
-The daemon disables core dumps (`RLIMIT_CORE=0`, also set in the service unit). On Linux it marks itself non-dumpable (`PR_SET_DUMPABLE=0`), so other processes of your user cannot read its memory or cached secrets through ptrace, `/proc/<pid>/mem` or a core file. On macOS it denies ptrace attach (`PT_DENY_ATTACH`), which stops debuggers that attach with ptrace; it does not stop tools that read memory through `task_for_pid`, such as a debugger granted Developer Tools access, or root. Not covered: root, backend process environments (sandbox tier above), and swap, so use encrypted swap or zram. The daemon does not zero expired cached values. On Linux, `kernel.yama.ptrace_scope=1` is optional system hardening. A determined, unsandboxed process running as your user can still defeat any user-space daemon by other means; against it the approval gate only stops opportunistic exfiltration. The keyring provider protects files and git, but not against an agent that is not sandboxed. 1Password is the recommended provider.
+Without a sandbox, a determined process running as your user can get at secrets by other means; the approval dialog then only stops opportunistic grabs. Use 1Password rather than the OS keyring if your agent is not sandboxed.
+
+### What a sandbox must block
+
+For the second list to hold, deny the agent:
+
+- keyhole's control socket and its config and state directories;
+- on Linux, `$XDG_RUNTIME_DIR/systemd/private` and `$XDG_RUNTIME_DIR/bus` (otherwise it can redirect the approval dialog to a display it controls);
+- write access to directories on the daemon's `PATH` that you own, such as `~/.local/bin` and `~/go/bin` (a swapped binary asks for approval again, but is easy to approve by mistake);
+- `perf_event_open` and access to other processes (a container or `bwrap --unshare-pid` does this).
+
+### Known limits
+
+- **Server stderr is logged.** If a server prints a secret to stderr, it lands in the daemon log. Set `log_level = "warn"` to drop server output.
+- **Memory.** The daemon blocks core dumps and debugger attach (on Linux it is non-dumpable; on macOS it denies ptrace), but not root, swap (use encrypted swap) or, on macOS, tools with `task_for_pid` access.
+- **`approval.headless = "cli"`** lets any process of your user approve requests; use it only on a headless machine.
+
+Details: [documentation/architecture.md](documentation/architecture.md#threat-model).
 
 ## Install
 
