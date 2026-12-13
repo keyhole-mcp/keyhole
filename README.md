@@ -10,26 +10,31 @@ Supported platforms: Linux and macOS (amd64, arm64).
 
 **Always, even if the agent is not sandboxed:**
 
-- Secrets never touch disk: not in `keyhole.json`, not in the generated harness file, not in keyhole's state.
+- keyhole never writes a secret to disk: not in `keyhole.json`, the generated harness file or its own state. (A server that prints a secret to stderr is the exception; see Known limits.)
 - A secret is resolved only for a server you approved in a native dialog. Every local server needs approval, and any change to its spec or binary asks again.
-- With 1Password, no other program can read your vault without its own 1Password authorization prompt.
+- With 1Password desktop auth, no other program can read your vault without its own 1Password authorization prompt.
 
 **Only if the agent runs in a sandbox:**
 
 - The agent cannot read running servers' environments (`/proc/<pid>/environ`, `ps`).
-- The agent cannot read keyring items (`secret-tool`, `security`).
+- The agent cannot read keyring items (`secret-tool`, `security`), including a 1Password service-account token stored there.
 - The agent cannot tamper with keyhole's binary, service or state.
 
-Without a sandbox, a determined process running as your user can get at secrets by other means; the approval dialog then only stops opportunistic grabs. Use 1Password rather than the OS keyring if your agent is not sandboxed.
+Without a sandbox, a determined process running as your user can get at secrets by other means; the approval dialog then only stops opportunistic grabs. If your agent is not sandboxed, use 1Password with desktop auth.
 
 ### What a sandbox must block
 
-For the second list to hold, deny the agent:
+The agent only needs the endpoint URL and token from the harness file, so it can lose everything below and still use its servers. Deny the agent:
 
-- keyhole's control socket and its config and state directories;
-- on Linux, `$XDG_RUNTIME_DIR/systemd/private` and `$XDG_RUNTIME_DIR/bus` (otherwise it can redirect the approval dialog to a display it controls);
-- write access to directories on the daemon's `PATH` that you own, such as `~/.local/bin` and `~/go/bin` (a swapped binary asks for approval again, but is easy to approve by mistake);
-- `perf_event_open` and access to other processes (a container or `bwrap --unshare-pid` does this).
+| Block | Linux | macOS |
+| --- | --- | --- |
+| keyhole's control socket | `$XDG_RUNTIME_DIR/keyhole/` | `~/Library/Application Support/keyhole/` |
+| keyhole's config and state | `~/.config/keyhole/`, `~/.local/state/keyhole/` | `~/Library/Application Support/keyhole/` |
+| writes to the service file and the keyhole binary | `~/.config/systemd/user/keyhole.service` | `~/Library/LaunchAgents/fi.mahe.keyhole.plist` |
+| the keyring | the session bus `$XDG_RUNTIME_DIR/bus` | the login keychain |
+| the user service manager (it can redirect the approval dialog to another display) | `$XDG_RUNTIME_DIR/systemd/private` | – |
+| writes to your own directories on the daemon's `PATH`; a swapped binary asks again but is easy to approve by mistake | e.g. `~/.local/bin`, `~/go/bin` | e.g. `/opt/homebrew/bin` |
+| other processes, including `perf_event_open` | a separate PID namespace (any container; `bwrap --unshare-pid` with its own `/proc`) and a seccomp filter (Docker and Podman block it by default) | – |
 
 ### Known limits
 
