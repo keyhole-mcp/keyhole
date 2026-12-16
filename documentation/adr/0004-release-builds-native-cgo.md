@@ -1,6 +1,6 @@
 # 0004. Release builds on native runners with CGO
 
-Status: Accepted
+Status: Accepted, amended by 0018
 
 ## Context
 

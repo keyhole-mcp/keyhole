@@ -48,8 +48,8 @@ jobs:
   build:
     needs: release
     # The version output is written only in semantic-release's success step,
-    # after the tag and GitHub Release exist; build even if a later success
-    # plugin (github comments) fails the release job.
+    # after the tag and the draft GitHub Release exist; build even if a later
+    # success plugin (github comments) fails the release job.
     if: ${{ !cancelled() && needs.release.outputs.published == 'true' }}
     permissions:
       contents: write
@@ -80,7 +80,8 @@ jobs:
             export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
           fi
           sh scripts/build-release.sh "$VERSION" "${{ matrix.os }}" "${{ matrix.arch }}"
-      - name: Upload to release
+      # The release is still a draft here, so assets can be replaced on a rerun.
+      - name: Upload to draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -88,3 +89,41 @@ jobs:
             "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz" \
             "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz.sha256" \
             --clobber
+
+  publish:
+    needs: [release, build]
+    # Publishing makes the release immutable (repository setting), so it runs
+    # only after every build leg has uploaded its assets.
+    if: ${{ !cancelled() && needs.release.outputs.published == 'true' && needs.build.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check assets
+        run: |
+          set -eu
+          view=$(gh release view "v$VERSION" --json isDraft,assets,databaseId)
+          if [ "$(echo "$view" | jq -r .isDraft)" != true ]; then
+            echo "v$VERSION is not a draft; refusing to publish" >&2
+            exit 1
+          fi
+          missing=0
+          for t in linux_amd64 linux_arm64 darwin_arm64 darwin_amd64; do
+            for f in "keyhole_${VERSION}_${t}.tar.gz" "keyhole_${VERSION}_${t}.tar.gz.sha256"; do
+              if ! echo "$view" | jq -e --arg f "$f" '.assets | map(.name) | index($f)' >/dev/null; then
+                echo "missing asset: $f" >&2
+                missing=1
+              fi
+            done
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "RELEASE_ID=$(echo "$view" | jq -r .databaseId)" >> "$GITHUB_ENV"
+      # make_latest=legacy: GitHub chooses Latest by creation date, then by
+      # semantic version, so publishing an older draft late never demotes a
+      # newer release.
+      - name: Publish release
+        run: gh api -X PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=legacy >/dev/null

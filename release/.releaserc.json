@@ -4,6 +4,9 @@
     ["@semantic-release/commit-analyzer", { "preset": "conventionalcommits" }],
     ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
     ["@semantic-release/exec", { "successCmd": "echo \"version=${nextRelease.version}\" >> \"$GITHUB_OUTPUT\"" }],
-    "@semantic-release/github"
+    ["@semantic-release/github", {
+      "draftRelease": true,
+      "successComment": "This ${issue.pull_request ? 'pull request' : 'issue'} is included in version ${nextRelease.version}."
+    }]
   ]
 }
