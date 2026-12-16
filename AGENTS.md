@@ -10,6 +10,16 @@ Design rationale lives in [documentation/adr/](documentation/adr/README.md); cur
 
 Run `make setup` first. It enables the git hooks in `.githooks/`. Requires Go (see `go.mod`).
 
+## Worktrees
+
+Agents never change files, build, test, commit or push in the main clone (the directory the repository was cloned into). It stays on `main` for the human. Agents use it only for read-only commands and to manage worktrees.
+
+- Each task gets its own worktree on its own branch, created from an up-to-date `origin/main`: `git fetch origin && git worktree add .claude/worktrees/<name> -b <type>/<topic> origin/main`. In Claude Code, `EnterWorktree` and subagents with `isolation: "worktree"` create the same layout.
+- Everything for the task happens inside the worktree: edits, `make` targets, tests, commits and pushes. The git hooks apply there too, because `make setup` stores `core.hooksPath` in the shared repository config.
+- `.claude/worktrees/` is gitignored, and Go tooling skips directories whose names start with a dot, so `./...`, `make fmt` and `make lint` in the main clone never pick up a worktree.
+- Give subagents, including the reviewer, the worktree's absolute path, and have them run their commands there.
+- Remove a worktree only after its branch is merged or abandoned: `git worktree remove .claude/worktrees/<name>`, then delete the branch. Never pass `--force` to discard uncommitted work unless the human asks.
+
 ## Layout
 
 ```
@@ -45,6 +55,7 @@ scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
 .claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
+.claude/worktrees/  agent worktrees, one per task (gitignored; see Worktrees)
 ```
 
 Update this section whenever a package or directory is added or removed.
@@ -167,3 +178,4 @@ Documentation-only typo fixes may skip steps 1–5; anything touching code, test
 - Docs updated per the rules above.
 - Independently reviewed per the review process, with Critical and Important findings fixed and re-reviewed.
 - Final message lists which docs were touched, or says why none apply.
+- Final message lists every changed file (committed since `BASE` or uncommitted) by its absolute path inside the worktree, for example `/home/me/keyhole/.claude/worktrees/oauth/internal/oauth/store.go`, never a path in the main clone or a path relative to the repository.
