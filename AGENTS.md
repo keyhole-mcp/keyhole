@@ -157,7 +157,7 @@ Documentation-only typo fixes may skip steps 1–5; anything touching code, test
 - `README.md` and `documentation/architecture.md` describe the current state only. No history, no account of the decision process, no alternatives. Rewrite them in place.
 - The decision trail lives only in ADRs and version history (commits, tags, release notes).
 - Changes to architecture, control API, config schema, reference syntax or secret flow update `architecture.md` in the same commit.
-- Significant or hard-to-reverse decisions add an ADR (Status/Context/Decision/Consequences, at most one page). Once an ADR is on `main` it is never rewritten, only superseded (`Superseded by NNNN`); an ADR that exists only on an unmerged branch is edited in place; `documentation/adr/README.md` is the index.
+- Significant or hard-to-reverse decisions add an ADR (Status/Context/Decision/Consequences, at most one page). Once an ADR is on `main` it is never rewritten, only superseded (`Superseded by NNNN`) or, when a later ADR changes part of it, marked `Accepted, amended by NNNN` in its Status line and the index; an ADR that exists only on an unmerged branch is edited in place; `documentation/adr/README.md` is the index.
 - User-visible changes update `README.md`. Dev-workflow changes update `AGENTS.md`.
 
 ## Definition of done

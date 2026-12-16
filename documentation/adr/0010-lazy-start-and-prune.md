@@ -1,6 +1,6 @@
 # 0010. Lazy backend start and profile pruning
 
-Status: Accepted
+Status: Accepted, amended by 0016
 
 ## Context
 

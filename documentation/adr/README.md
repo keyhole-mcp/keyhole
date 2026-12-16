@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `main` it is never rewritten, only superseded (`Superseded by NNNN`); an ADR that exists only on an unmerged branch is edited in place.
+ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `main` it is never rewritten, only superseded (`Superseded by NNNN`) or, when a later ADR changes part of it, marked `Accepted, amended by NNNN` in its Status line and the index; an ADR that exists only on an unmerged branch is edited in place.
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -8,13 +8,16 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0002](0002-explicit-scheme-references.md) | Explicit scheme references, no bare variables | Accepted |
 | [0003](0003-pluggable-providers-native-1password.md) | Pluggable providers; native 1Password integration | Accepted |
 | [0004](0004-release-builds-native-cgo.md) | Release builds on native runners with CGO | Accepted |
-| [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted |
+| [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted, amended by [0016](0016-oauth-sign-in-through-approval-gate.md) |
 | [0006](0006-approvals-in-memory-only.md) | Approvals held in memory only | Accepted |
 | [0007](0007-protocol-aware-proxy.md) | Protocol-aware proxy with elicitation translation | Accepted |
 | [0008](0008-per-profile-endpoints.md) | Per-profile endpoints, bearer token, Host/Origin checks, dual handler routing | Accepted |
 | [0009](0009-client-daemon-control-socket.md) | Single-binary client and daemon over a peer-checked Unix socket | Accepted |
-| [0010](0010-lazy-start-and-prune.md) | Lazy backend start and profile pruning | Accepted |
+| [0010](0010-lazy-start-and-prune.md) | Lazy backend start and profile pruning | Accepted, amended by [0016](0016-oauth-sign-in-through-approval-gate.md) |
 | [0011](0011-harness-emitters.md) | Harness emitters: merge, gitignore, foreign-entry protection | Accepted |
 | [0012](0012-harden-daemon-memory.md) | Harden daemon memory: non-dumpable, deny attach, no core dumps | Accepted |
 | [0013](0013-vendor-dependencies.md) | Vendor Go dependencies | Accepted |
 | [0014](0014-pinned-ci-supply-chain.md) | Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive | Accepted |
+| [0015](0015-oauth-client-for-remote-servers.md) | OAuth client for remote servers | Accepted |
+| [0016](0016-oauth-sign-in-through-approval-gate.md) | OAuth sign-in through the approval gate | Accepted |
+| [0017](0017-oauth-refresh-tokens-in-os-keyring.md) | OAuth refresh tokens in the OS keyring | Accepted |
