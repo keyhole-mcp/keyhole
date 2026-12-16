@@ -10,6 +10,23 @@ Design rationale lives in [documentation/adr/](documentation/adr/README.md); cur
 
 Run `make setup` first. It enables the git hooks in `.githooks/`. Requires Go (see `go.mod`).
 
+## Worktrees
+
+Agents never change files, switch branches, build, test, commit or push in the main clone (the directory the repository was cloned into). It is the operator's domain: the operator may check out any branch or leave uncommitted work there, so never assume it is on `main` or matches `origin/main`. Agents use it only for read-only commands and to manage worktrees and their local branches; to read `main`, use a worktree or `git show origin/main:<path>`.
+
+- Each task gets its own worktree on its own branch, created from an up-to-date `origin/main`. Run this from the main clone, never from inside another worktree, or the new worktree ends up nested in it: `git fetch origin && git worktree add .claude/worktrees/<name> -b <type>/<topic> origin/main`. In Claude Code, `EnterWorktree` and subagents with `isolation: "worktree"` also create worktrees under `.claude/worktrees/`, but they may start from a stale `origin/main` and name the branch `worktree-<name>`: run `git fetch origin && git rebase origin/main` in the new worktree right away, and rename the branch with `git branch -m <type>/<topic>` before the first push.
+- Push a task branch the first time with `git push -u origin HEAD`. A bare `git push` could follow an upstream inherited from `origin/main` and push to `main`.
+- Everything for the task happens inside the worktree: edits, `make` targets, tests, commits and pushes. The git hooks apply there too, because `make setup` stores `core.hooksPath` in the shared repository config.
+- Tools in the main clone never pick up a worktree: Go's `./...` and `make lint` skip directories whose names start with a dot, and `make fmt` lists files with `git ls-files`, which does not look inside a directory that has its own `.git`.
+- Branches older than the `.gitignore` entry for `.claude/worktrees/` show it as untracked in the main clone, and `git add -A` there would commit the worktrees as embedded repositories. Agents never stage in the main clone; operators who work on such branches can add `/.claude/worktrees/` to `.git/info/exclude`, which applies whatever branch is checked out.
+- Give subagents, including the reviewer, the worktree's absolute path, and have them run their commands there.
+- Whenever an agent creates a worktree, it first cleans up the others under `.claude/worktrees/`. Run `git fetch origin` and `git worktree prune`, then check each worktree in `git worktree list --porcelain`. Remove one only if all of these hold:
+  - It is not the agent's own worktree, it is not marked `locked`, and it has a branch (a detached HEAD is reported, not removed).
+  - Its branch is merged: a merged pull request has that branch as its head and the branch tip as its head commit (`gh pr list --head <branch> --state merged --json headRefOid` lists `git rev-parse <branch>`). This covers merge, squash and rebase merges. A branch without such a pull request counts as not merged, including a new branch with no commits yet, a branch with commits added after its merge, and any `gh` error.
+  - `git -C <worktree> status --porcelain --ignored` lists nothing except build outputs (`bin/`, `dist/`, `*.test`, `*.out`). `git worktree remove` also deletes ignored files such as `.env`, so those count as changes.
+
+  Then run `git worktree remove .claude/worktrees/<name>` and `git branch -D <branch>`. Use `-D` because `-d` checks the branch's upstream, or the main clone's HEAD when there is none, never `origin/main`; the merged pull request is the proof. Leave every other worktree alone: another session may be using it. Report a merged worktree that still has changes instead of removing it. Agents do not delete remote branches. Abandoned work is removed only when the operator says so, and `--force` is never used to discard changes unless the operator asks.
+
 ## Layout
 
 ```
@@ -45,6 +62,7 @@ scripts/            test-hooks.sh, build-release.sh (release build + package)
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/workflows/  ci.yml, release.yml
 .claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
+.claude/worktrees/  agent worktrees, one per task (gitignored; see Worktrees)
 ```
 
 Update this section whenever a package or directory is added or removed.
@@ -128,7 +146,7 @@ Update this section whenever a package or directory is added or removed.
 
 Every change is reviewed by an independent reviewer before it is pushed to a branch others build on, before a pull request leaves draft, and before merging: a human, or a separate agent session that did not write the change and starts without the author's conversation. Pushing to a draft pull request only to run CI (for example the macOS jobs) is fine; the review still happens before the change is marked ready. Self-review and green CI do not replace it. This applies to small follow-up fixes as much as to features.
 
-In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`). It cannot use the edit tools, and its instructions limit Bash to read-only and verification commands, except for writing its report to a file outside the repository when the caller names one (Bash itself can still write, so read-only rests on that instruction). It is pinned to the `opus` model; move it to a stronger model when one becomes available. This section is its checklist. In other harnesses, or by hand, follow the same steps.
+In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`). It cannot use the edit tools, and its instructions limit Bash to read-only and verification commands, except for writing its report to a file outside the main clone and all its worktrees when the caller names one (Bash itself can still write, so read-only rests on that instruction). It is pinned to the `opus` model; move it to a stronger model when one becomes available. This section is its checklist. In other harnesses, or by hand, follow the same steps.
 
 1. **Scope.** Before starting, write down the base commit's full SHA as `BASE` (`git rev-parse HEAD`), so it survives across shells and sessions; for a whole pull request run `git fetch origin` and use `BASE=$(git merge-base origin/main HEAD)`. The review covers exactly `BASE..HEAD`. Never use `HEAD~1` for a multi-commit change.
 2. **Package.** Give the reviewer the change as a file, not pasted text: `git log --oneline BASE..HEAD`, `git diff --stat BASE..HEAD` and `git diff -U10 BASE..HEAD -- ':!vendor'`, plus the requirement being implemented. Review dependency bumps through `go.mod`/`go.sum` and the release notes of the bumped module, not the full `vendor/` diff.
@@ -167,3 +185,4 @@ Documentation-only typo fixes may skip steps 1–5; anything touching code, test
 - Docs updated per the rules above.
 - Independently reviewed per the review process, with Critical and Important findings fixed and re-reviewed.
 - Final message lists which docs were touched, or says why none apply.
+- Final message lists every changed file by its absolute path inside the worktree: everything changed since `git merge-base origin/main HEAD`, plus uncommitted and untracked files, with deleted files marked as deleted. For example `/home/me/keyhole/.claude/worktrees/oauth/internal/oauth/store.go`; never a path in the main clone or a path relative to the repository.

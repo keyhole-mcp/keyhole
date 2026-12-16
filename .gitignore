@@ -7,5 +7,6 @@ dist/
 node_modules/
 .pnpm-store/
 .claude/settings.local.json
+/.claude/worktrees/
 /keyhole_*.tar.gz
 /keyhole_*.tar.gz.sha256
