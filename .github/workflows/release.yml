@@ -106,7 +106,7 @@ jobs:
       - name: Check assets
         run: |
           set -eu
-          view=$(gh release view "v$VERSION" --json isDraft,assets)
+          view=$(gh release view "v$VERSION" --json isDraft,assets,databaseId)
           if [ "$(echo "$view" | jq -r .isDraft)" != true ]; then
             echo "v$VERSION is not a draft; refusing to publish" >&2
             exit 1
@@ -120,6 +120,9 @@ jobs:
               fi
             done
           done
-          exit "$missing"
+          [ "$missing" -eq 0 ] || exit 1
+          echo "RELEASE_ID=$(echo "$view" | jq -r .databaseId)" >> "$GITHUB_ENV"
+      # make_latest=legacy: GitHub marks it Latest only if it is the highest
+      # version, so publishing an older draft late never demotes a newer one.
       - name: Publish release
-        run: gh release edit "v$VERSION" --draft=false --latest
+        run: gh api -X PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=legacy >/dev/null

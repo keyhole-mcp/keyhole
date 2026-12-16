@@ -10,11 +10,11 @@ The repository has GitHub's immutable releases turned on: once a release is publ
 
 - semantic-release's GitHub plugin creates the release as a draft (`draftRelease: true` in `release/.releaserc.json`). semantic-release still creates and pushes the tag.
 - The `build` jobs upload their archives and `.sha256` files to the draft. `--clobber` stays, so a rerun of a failed leg replaces its assets.
-- A final `publish` job runs only when every `build` leg succeeded. It checks that the release is still a draft and holds all eight expected assets, then publishes it with `gh release edit --draft=false --latest`. Only then does the release become immutable.
+- A final `publish` job runs only when every `build` leg succeeded. It checks that the release is still a draft and holds all eight expected assets, then publishes it through the releases API with `make_latest=legacy`, so a draft published late never becomes Latest over a newer release. Only then does the release become immutable.
 - The plugin's comment on released issues and pull requests no longer links the release, because at that point the link points to the unpublished draft.
 
 This amends 0004, whose upload step and "a rerun fills in missing assets" consequence assumed a published, mutable release.
 
 ## Consequences
 
-A published release always has its full set of assets and can no longer be changed. If a build leg fails, the draft stays private: rerun the failed jobs, and `publish` runs when they pass, or delete the draft and its tag by hand. Issues and pull requests are commented on when the draft is created, before the release is public. The publish step can be exercised only by a real release; a semantic-release dry run covers the rest.
+A published release always has its full set of assets; its assets and tag are locked, while its title and notes stay editable. If a build leg fails, the draft stays private: re-run that build job, not the whole workflow, and `publish` runs when it passes. Re-running a failed `release` job would make semantic-release find the existing tag and skip `build` and `publish`. Otherwise delete the draft and its tag by hand; the changes in an abandoned draft then appear in no public release notes. Issues and pull requests are commented on when the draft is created, before the release is public. A semantic-release dry run checks only the configuration and the computed version, since it skips tagging, publishing and the success step; the draft, upload and publish path is first exercised by a real release.
