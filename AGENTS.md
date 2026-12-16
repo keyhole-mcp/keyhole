@@ -12,7 +12,7 @@ Run `make setup` first. It enables the git hooks in `.githooks/`. Requires Go (s
 
 ## Worktrees
 
-Agents never change files, build, test, commit or push in the main clone (the directory the repository was cloned into). It stays on `main` for the human. Agents use it only for read-only commands and to manage worktrees.
+Agents never change files, switch branches, build, test, commit or push in the main clone (the directory the repository was cloned into). It is the operator's domain: the operator may check out any branch or leave uncommitted work there, so never assume it is on `main` or matches `origin/main`. Agents use it only for read-only commands and to manage worktrees; to read `main`, use a worktree or `git show origin/main:<path>`.
 
 - Each task gets its own worktree on its own branch, created from an up-to-date `origin/main`. Run this from the main clone, never from inside another worktree, or the new worktree ends up nested in it: `git fetch origin && git worktree add .claude/worktrees/<name> -b <type>/<topic> origin/main`. In Claude Code, `EnterWorktree` and subagents with `isolation: "worktree"` also create worktrees under `.claude/worktrees/`, from the remote default branch, but name the branch `worktree-<name>`: rename it with `git branch -m <type>/<topic>` before the first push.
 - Everything for the task happens inside the worktree: edits, `make` targets, tests, commits and pushes. The git hooks apply there too, because `make setup` stores `core.hooksPath` in the shared repository config.
