@@ -1,6 +1,6 @@
 # 0015. OAuth client for remote servers
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

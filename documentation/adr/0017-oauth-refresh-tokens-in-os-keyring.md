@@ -1,6 +1,6 @@
 # 0017. OAuth refresh tokens in the OS keyring
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

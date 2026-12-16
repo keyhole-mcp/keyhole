@@ -1,6 +1,6 @@
 # 0016. OAuth sign-in through the approval gate
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -19,6 +19,6 @@ OAuth sign-in (0015) opens a browser and connects one of the user's accounts to 
 
 ## Consequences
 
-No account is connected without an approved dialog, and a spec change that touches an OAuth server is approved again. The index README defines only `Superseded by`; accepting 0016 also adds the status `Accepted, amended by NNNN` to that convention and sets it on 0005 and 0010. Sign-in happens at a predictable moment, in the user's terminal. Whether the harness shows an MCP error to the user or only to the model depends on the harness; `apply` and `status` are the channels keyhole controls. Desktop notifications for security events are a separate decision (issue #7). Running `apply` again is the fix for expired or revoked tokens.
+No account is connected without an approved dialog, and a spec change that touches an OAuth server is approved again. 0005 and 0010 carry the status `Accepted, amended by 0016`. Sign-in happens at a predictable moment, in the user's terminal. Whether the harness shows an MCP error to the user or only to the model depends on the harness; `apply` and `status` are the channels keyhole controls. Desktop notifications for security events are a separate decision (issue #7). Running `apply` again is the fix for expired or revoked tokens.
 
 PKCE, not the port, protects a fixed `redirect_uri` against a local process that binds the port first: a stolen code is useless without the verifier. A same-UID process can still substitute its own account: it can replace the browser opener on the CLI's `PATH`, or, in `cli` mode, run the sign-in itself and paste back its own redirect (0005 Limits already says `cli` mode gives no protection against an unsandboxed agent). The account display in 0017 is the only sign of that.

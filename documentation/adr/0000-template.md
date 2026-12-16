@@ -1,6 +1,6 @@
 # NNNN. Title
 
-Status: Proposed | Accepted | Superseded by NNNN
+Status: Proposed | Accepted | Accepted, amended by NNNN | Superseded by NNNN
 
 ## Context
 
