@@ -122,7 +122,8 @@ jobs:
           done
           [ "$missing" -eq 0 ] || exit 1
           echo "RELEASE_ID=$(echo "$view" | jq -r .databaseId)" >> "$GITHUB_ENV"
-      # make_latest=legacy: GitHub marks it Latest only if it is the highest
-      # version, so publishing an older draft late never demotes a newer one.
+      # make_latest=legacy: GitHub chooses Latest by creation date, then by
+      # semantic version, so publishing an older draft late never demotes a
+      # newer release.
       - name: Publish release
         run: gh api -X PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=legacy >/dev/null
