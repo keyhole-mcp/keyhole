@@ -18,3 +18,6 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0012](0012-harden-daemon-memory.md) | Harden daemon memory: non-dumpable, deny attach, no core dumps | Accepted |
 | [0013](0013-vendor-dependencies.md) | Vendor Go dependencies | Accepted |
 | [0014](0014-pinned-ci-supply-chain.md) | Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive | Accepted |
+| [0015](0015-oauth-client-for-remote-servers.md) | OAuth client for remote servers | Proposed |
+| [0016](0016-oauth-sign-in-through-approval-gate.md) | OAuth sign-in through the approval gate | Proposed |
+| [0017](0017-oauth-refresh-tokens-in-os-keyring.md) | OAuth refresh tokens in the OS keyring | Proposed |
