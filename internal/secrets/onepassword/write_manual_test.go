@@ -119,27 +119,38 @@ func spikeClient(t *testing.T) (*sdk.Client, string) {
 // reports whether f succeeded and, if the wait timed out, returns the
 // abandoned call's channel so the caller can check later whether it returned.
 // The goroutine never logs, so it may outlive the test.
-func bounded(t *testing.T, name string, f func() error) (ok bool, abandoned <-chan error) {
+func bounded(t *testing.T, name string, f func() error) (ok bool, abandoned <-chan result) {
 	t.Helper()
-	done := make(chan error, 1)
+	done := make(chan result, 1)
 	start := time.Now()
-	go func() { done <- f() }()
+	go func() {
+		err := f()
+		done <- result{err: err, after: time.Since(start)}
+	}()
 	select {
-	case err := <-done:
-		t.Logf("%s: %v, %s", name, time.Since(start), errType(err))
-		return err == nil, nil
+	case r := <-done:
+		t.Logf("%s: %v, %s", name, r.after, errType(r.err))
+		return r.err == nil, nil
 	case <-time.After(callTimeout):
 		t.Logf("%s: no answer after %v", name, callTimeout)
 		return false, done
 	}
 }
 
-// reportAbandoned logs whether an abandoned call has returned by now.
-func reportAbandoned(t *testing.T, name string, abandoned <-chan error) {
+// result is a bounded call's outcome and how long after its start it
+// returned.
+type result struct {
+	err   error
+	after time.Duration
+}
+
+// reportAbandoned logs whether an abandoned call has returned by now, and
+// when.
+func reportAbandoned(t *testing.T, name string, abandoned <-chan result) {
 	t.Helper()
 	select {
-	case err := <-abandoned:
-		t.Logf("%s: the abandoned call returned: %s", name, errType(err))
+	case r := <-abandoned:
+		t.Logf("%s: the abandoned call returned %v after it started: %s", name, r.after, errType(r.err))
 	default:
 		t.Logf("%s: the abandoned call is still blocked", name)
 	}
@@ -314,7 +325,7 @@ func TestManualWriteLocked(t *testing.T) {
 	// runs in a goroutine and the test stops waiting at callTimeout, as
 	// keyhole would. Errors are the result here, so they are logged, not
 	// fatal.
-	var abandoned <-chan error
+	var abandoned <-chan result
 	var abandonedName string
 	defer func() {
 		if abandoned != nil {
