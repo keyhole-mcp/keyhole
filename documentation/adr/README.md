@@ -22,3 +22,4 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0016](0016-oauth-sign-in-through-approval-gate.md) | OAuth sign-in through the approval gate | Accepted |
 | [0017](0017-oauth-refresh-tokens-in-1password.md) | OAuth refresh tokens in 1Password | Accepted |
 | [0018](0018-draft-first-immutable-releases.md) | Draft-first releases for immutable GitHub Releases | Accepted |
+| [0019](0019-oauth-token-write-back-and-recovery.md) | OAuth token write-back and recovery | Accepted |

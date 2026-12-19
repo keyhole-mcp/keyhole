@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -17,51 +19,88 @@ import (
 )
 
 // These tests explore whether keyhole can store OAuth refresh tokens in
-// 1Password through the desktop app integration (issue #9, ADR 0017). They use
-// a random dummy value, never a real token, and log only sizes and timings.
+// 1Password through the desktop app integration (issue #9, ADRs 0017 and
+// 0019). They use random dummy values, never a real token, and log only
+// timings, versions, counts and error types.
 //
 // Use a throwaway vault: the tests create, update and delete items tagged
-// "keyhole-spike" in it.
+// "keyhole-spike" in it. Common settings:
 //
-//	KEYHOLE_TEST_OP_WRITE_VAULT=<vault name> [KEYHOLE_TEST_OP_ACCOUNT=<account>] \
-//	  go test -tags manual ./internal/secrets/onepassword -run ManualWrite -v -count=1
+//	KEYHOLE_TEST_OP_WRITE_VAULT=<vault name>   required
+//	KEYHOLE_TEST_OP_ACCOUNT=<account>          optional, the desktop account
 //
-// TestManualWriteRoundTrip: with the app unlocked. Record whether
-// 1Password asked to authorize keyhole, and the logged timings.
+// TestManualWriteRoundTrip, with the app unlocked:
 //
-// TestManualWriteLocked: lock the 1Password app first. Record whether the
-// call prompted (unlock or authorization), how long it took and the error.
-// Run it twice: once answering the prompt (if any), once dismissing it.
+//	go test -tags manual ./internal/secrets/onepassword -run ManualWriteRoundTrip -v -count=1
+//
+// Record whether 1Password asked to authorize keyhole, the timings, the vault
+// type and accessor count, and what a Put of an outdated item did.
+//
+// TestManualWriteLocked, with the app locked before the test starts:
+//
+//	KEYHOLE_TEST_OP_LOCKED=1 go test -tags manual ./internal/secrets/onepassword -run ManualWriteLocked -v -count=1
+//
+// Record whether a new client prompted (unlock or authorization), how long it
+// took and the error. Run it twice: once answering the prompt, once
+// dismissing it.
+//
+// TestManualWriteAfterLock, starting unlocked: it authorizes, creates an item,
+// then waits KEYHOLE_TEST_OP_WAIT (a Go duration) before reading and updating
+// the item with the same client. Lock the app during the wait, or let it sit
+// idle past 1Password's inactivity timeout (use a wait over 10m), and record
+// for each run whether a prompt appeared, the timings and the error types:
+//
+//	KEYHOLE_TEST_OP_WAIT=2m go test -tags manual ./internal/secrets/onepassword -run ManualWriteAfterLock -v -count=1 -timeout 30m
 
-const spikeTag = "keyhole-spike"
+const (
+	spikeTag     = "keyhole-spike"
+	spikeSection = "oauth"
+	spikeField   = "refresh_token"
+	callTimeout  = 2 * time.Minute
+)
 
-func spikeClient(t *testing.T, ctx context.Context) (*sdk.Client, string) {
+func newSpikeClient(ctx context.Context) (*sdk.Client, error) {
+	return sdk.NewClient(ctx,
+		sdk.WithIntegrationInfo("keyhole", version.Version),
+		sdk.WithDesktopAppIntegration(os.Getenv("KEYHOLE_TEST_OP_ACCOUNT")))
+}
+
+// spikeClient authorizes a client and finds the vault, logging its type and
+// how many accessors it has.
+func spikeClient(t *testing.T) (*sdk.Client, string) {
 	t.Helper()
 	vaultName := os.Getenv("KEYHOLE_TEST_OP_WRITE_VAULT")
 	if vaultName == "" {
 		t.Skip("set KEYHOLE_TEST_OP_WRITE_VAULT to a throwaway vault")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
 	start := time.Now()
-	c, err := sdk.NewClient(ctx,
-		sdk.WithIntegrationInfo("keyhole", version.Version),
-		sdk.WithDesktopAppIntegration(os.Getenv("KEYHOLE_TEST_OP_ACCOUNT")))
+	c, err := newSpikeClient(ctx)
 	t.Logf("NewClient: %v", time.Since(start))
 	if err != nil {
-		t.Fatalf("NewClient: %v", err)
+		t.Fatalf("NewClient: %s", errType(err))
 	}
 	start = time.Now()
 	vaults, err := c.Vaults().List(ctx)
 	t.Logf("Vaults.List: %v", time.Since(start))
 	if err != nil {
-		t.Fatalf("Vaults.List: %v", err)
+		t.Fatalf("Vaults.List: %s", errType(err))
 	}
-	for _, v := range vaults {
-		if v.Title == vaultName {
-			return c, v.ID
-		}
+	i := slices.IndexFunc(vaults, func(v sdk.VaultOverview) bool { return v.Title == vaultName })
+	if i < 0 {
+		t.Fatalf("vault %q not found", vaultName)
 	}
-	t.Fatalf("vault %q not found", vaultName)
-	return nil, ""
+	id := vaults[i].ID
+	accessors := true
+	start = time.Now()
+	v, err := c.Vaults().Get(ctx, id, sdk.VaultGetParams{Accessors: &accessors})
+	if err != nil {
+		t.Logf("Vaults.Get with accessors: %v, %s (vault type %s)", time.Since(start), errType(err), vaults[i].VaultType)
+	} else {
+		t.Logf("Vaults.Get with accessors: %v, vault type %s, %d accessors", time.Since(start), v.VaultType, len(v.Access))
+	}
+	return c, id
 }
 
 func dummyValue(t *testing.T) string {
@@ -73,88 +112,145 @@ func dummyValue(t *testing.T) string {
 	return hex.EncodeToString(b)
 }
 
-func concealed(item sdk.Item) string {
+// errType names the error's type without its message, which could in
+// principle echo item content.
+func errType(err error) string {
+	var expired *sdk.DesktopSessionExpiredError
+	var auth *sdk.AuthExpiredError
+	var rate *sdk.RateLimitExceededError
+	switch {
+	case err == nil:
+		return "no error"
+	case errors.As(err, &expired):
+		return "DesktopSessionExpiredError"
+	case errors.As(err, &auth):
+		return "AuthExpiredError"
+	case errors.As(err, &rate):
+		return "RateLimitExceededError"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return fmt.Sprintf("%T (message withheld, %d bytes)", err, len(err.Error()))
+	}
+}
+
+func fieldValue(item sdk.Item) string {
 	for _, f := range item.Fields {
-		if f.ID == "refresh_token" {
+		if f.ID == spikeField {
 			return f.Value
 		}
 	}
 	return ""
 }
 
-func TestManualWriteRoundTrip(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	c, vaultID := spikeClient(t, ctx)
+func setFieldValue(item *sdk.Item, v string) {
+	for i := range item.Fields {
+		if item.Fields[i].ID == spikeField {
+			item.Fields[i].Value = v
+		}
+	}
+}
 
-	v1 := dummyValue(t)
+func fieldIDs(item sdk.Item) []string {
+	ids := make([]string, 0, len(item.Fields))
+	for _, f := range item.Fields {
+		ids = append(ids, f.ID)
+	}
+	return ids
+}
+
+// createSpikeItem creates an item and registers its deletion.
+func createSpikeItem(t *testing.T, c *sdk.Client, vaultID, value string) sdk.Item {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	section := spikeSection
 	start := time.Now()
 	item, err := c.Items().Create(ctx, sdk.ItemCreateParams{
 		Category: sdk.ItemCategoryAPICredentials,
 		VaultID:  vaultID,
 		Title:    "keyhole spike " + time.Now().Format(time.RFC3339),
 		Tags:     []string{spikeTag},
+		Sections: []sdk.ItemSection{{ID: spikeSection, Title: "OAuth"}},
 		Fields: []sdk.ItemField{{
-			ID: "refresh_token", Title: "refresh_token",
-			FieldType: sdk.ItemFieldTypeConcealed, Value: v1,
+			ID: spikeField, Title: spikeField, SectionID: &section,
+			FieldType: sdk.ItemFieldTypeConcealed, Value: value,
 		}},
 	})
 	t.Logf("Items.Create: %v", time.Since(start))
 	if err != nil {
-		t.Fatalf("Items.Create: %v", err)
+		t.Fatalf("Items.Create: %s", errType(err))
 	}
+	t.Logf("created version %d, field ids %v", item.Version, fieldIDs(item))
 	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
 		start := time.Now()
-		err := c.Items().Delete(context.Background(), vaultID, item.ID)
-		t.Logf("Items.Delete: %v", time.Since(start))
+		err := c.Items().Delete(ctx, vaultID, item.ID)
+		t.Logf("Items.Delete: %v, %s", time.Since(start), errType(err))
 		if err != nil {
-			t.Errorf("Items.Delete: %v (delete item %s by hand)", err, item.ID)
+			t.Errorf("delete item %s by hand", item.ID)
 		}
 	})
-	t.Logf("created version %d", item.Version)
+	return item
+}
 
-	start = time.Now()
+func TestManualWriteRoundTrip(t *testing.T) {
+	c, vaultID := spikeClient(t)
+	v1 := dummyValue(t)
+	item := createSpikeItem(t, c, vaultID, v1)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*callTimeout)
+	defer cancel()
+
+	start := time.Now()
 	got, err := c.Items().Get(ctx, vaultID, item.ID)
 	t.Logf("Items.Get: %v", time.Since(start))
 	if err != nil {
-		t.Fatalf("Items.Get: %v", err)
+		t.Fatalf("Items.Get: %s", errType(err))
 	}
-	if concealed(got) != v1 {
-		t.Fatal("read back a different value after Create")
+	if fieldValue(got) != v1 {
+		t.Fatalf("read back a different value after Create; field ids %v", fieldIDs(got))
 	}
+	outdated := got
 
-	v2 := dummyValue(t)
-	for i := range got.Fields {
-		if got.Fields[i].ID == "refresh_token" {
-			got.Fields[i].Value = v2
-		}
-	}
+	setFieldValue(&got, dummyValue(t))
+	want := fieldValue(got)
 	start = time.Now()
 	put, err := c.Items().Put(ctx, got)
 	t.Logf("Items.Put: %v", time.Since(start))
 	if err != nil {
-		t.Fatalf("Items.Put: %v", err)
+		t.Fatalf("Items.Put: %s", errType(err))
 	}
 	t.Logf("updated version %d", put.Version)
 
 	got, err = c.Items().Get(ctx, vaultID, item.ID)
 	if err != nil {
-		t.Fatalf("Items.Get after Put: %v", err)
+		t.Fatalf("Items.Get after Put: %s", errType(err))
 	}
-	if concealed(got) != v2 {
+	if fieldValue(got) != want {
 		t.Fatal("read back a different value after Put")
+	}
+
+	// Concurrent writers (ADR 0019): what does a Put of an outdated item do?
+	setFieldValue(&outdated, dummyValue(t))
+	start = time.Now()
+	stale, err := c.Items().Put(ctx, outdated)
+	if err != nil {
+		t.Logf("Put of outdated item: %v, rejected: %s", time.Since(start), errType(err))
+	} else {
+		t.Logf("Put of outdated item: %v, accepted as version %d (last writer wins)", time.Since(start), stale.Version)
 	}
 
 	start = time.Now()
 	list, err := c.Items().List(ctx, vaultID)
 	t.Logf("Items.List: %v (%d items)", time.Since(start), len(list))
 	if err != nil {
-		t.Fatalf("Items.List: %v", err)
+		t.Fatalf("Items.List: %s", errType(err))
 	}
-	found := slices.ContainsFunc(list, func(o sdk.ItemOverview) bool {
+	if !slices.ContainsFunc(list, func(o sdk.ItemOverview) bool {
 		return o.ID == item.ID && slices.Contains(o.Tags, spikeTag)
-	})
-	if !found {
+	}) {
 		t.Error("Items.List did not return the created item with its tag")
 	}
 }
@@ -163,21 +259,45 @@ func TestManualWriteLocked(t *testing.T) {
 	if os.Getenv("KEYHOLE_TEST_OP_LOCKED") == "" {
 		t.Skip("lock the 1Password app, then set KEYHOLE_TEST_OP_LOCKED=1")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 	// Errors are the result here, so they are logged, not fatal.
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
 	start := time.Now()
-	c, err := sdk.NewClient(ctx,
-		sdk.WithIntegrationInfo("keyhole", version.Version),
-		sdk.WithDesktopAppIntegration(os.Getenv("KEYHOLE_TEST_OP_ACCOUNT")))
-	t.Logf("NewClient while locked: %v, err=%v", time.Since(start), err)
+	c, err := newSpikeClient(ctx)
+	t.Logf("NewClient while locked: %v, %s", time.Since(start), errType(err))
 	if err != nil {
 		return
 	}
+	for i := range 2 {
+		start = time.Now()
+		_, err = c.Vaults().List(ctx)
+		t.Logf("Vaults.List %d while locked: %v, %s", i+1, time.Since(start), errType(err))
+	}
+}
+
+func TestManualWriteAfterLock(t *testing.T) {
+	wait, err := time.ParseDuration(os.Getenv("KEYHOLE_TEST_OP_WAIT"))
+	if err != nil {
+		t.Skip("set KEYHOLE_TEST_OP_WAIT to a Go duration, such as 2m or 11m")
+	}
+	c, vaultID := spikeClient(t)
+	item := createSpikeItem(t, c, vaultID, dummyValue(t))
+
+	t.Logf("waiting %v: lock 1Password now, or leave it idle", wait)
+	time.Sleep(wait)
+
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	start := time.Now()
+	got, err := c.Items().Get(ctx, vaultID, item.ID)
+	t.Logf("Items.Get after wait: %v, %s", time.Since(start), errType(err))
+	if err != nil {
+		return
+	}
+	setFieldValue(&got, dummyValue(t))
+	ctx2, cancel2 := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel2()
 	start = time.Now()
-	_, err = c.Vaults().List(ctx)
-	t.Logf("Vaults.List while locked: %v, err=%v", time.Since(start), err)
-	start = time.Now()
-	_, err = c.Vaults().List(ctx)
-	t.Logf("second Vaults.List: %v, err=%v", time.Since(start), err)
+	_, err = c.Items().Put(ctx2, got)
+	t.Logf("Items.Put after wait: %v, %s", time.Since(start), errType(err))
 }
