@@ -48,7 +48,9 @@ import (
 // then waits KEYHOLE_TEST_OP_WAIT (a Go duration) before reading and updating
 // the item with the same client. Lock the app during the wait, or let it sit
 // idle past 1Password's inactivity timeout (use a wait over 10m), and record
-// for each run whether a prompt appeared, the timings and the error types:
+// for each run whether a prompt appeared, the timings and the error types.
+// Its cleanup may need a new client, so 1Password may prompt once more at the
+// end:
 //
 //	KEYHOLE_TEST_OP_WAIT=2m go test -tags manual ./internal/secrets/onepassword -run ManualWriteAfterLock -v -count=1 -timeout 30m
 
@@ -193,9 +195,11 @@ func createSpikeItem(t *testing.T, c *sdk.Client, vaultID, value string) sdk.Ite
 		}
 		// After a lock or an idle wait the old client may be expired; a new
 		// one may prompt again.
-		fresh, ferr := newSpikeClient(ctx)
+		rctx, rcancel := context.WithTimeout(context.Background(), callTimeout)
+		defer rcancel()
+		fresh, ferr := newSpikeClient(rctx)
 		if ferr == nil {
-			ferr = fresh.Items().Delete(ctx, vaultID, item.ID)
+			ferr = fresh.Items().Delete(rctx, vaultID, item.ID)
 		}
 		t.Logf("Items.Delete with a new client: %s", errType(ferr))
 		if ferr != nil {
