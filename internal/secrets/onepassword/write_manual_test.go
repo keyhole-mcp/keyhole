@@ -41,8 +41,10 @@ import (
 //	KEYHOLE_TEST_OP_LOCKED=1 go test -tags manual ./internal/secrets/onepassword -run ManualWriteLocked -v -count=1
 //
 // Record whether a new client prompted (unlock or authorization), how long it
-// took and the error. Run it twice: once answering the prompt, once
-// dismissing it.
+// took and the error. Run it three times: answering the prompt, dismissing
+// it, and leaving it unanswered until the 2-minute call timeout. For the last
+// run, record whether 1Password closes the prompt when the test stops
+// waiting, or leaves it on screen.
 //
 // TestManualWriteAfterLock, starting unlocked: it authorizes, creates an item,
 // then waits KEYHOLE_TEST_OP_WAIT (a Go duration) before reading and updating
