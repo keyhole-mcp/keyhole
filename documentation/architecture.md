@@ -50,21 +50,22 @@ sequenceDiagram
   C->>C: read keyhole.json, validate
   C->>D: PUT /v1/profiles/{id} (project dir, spec)
   D->>D: validate (400), canonicalize project dir (409 if the id belongs to another dir), diff against stored spec
-  loop each server with a reference whose scheme has no enabled provider
-    D->>D: status error, no dialog
-  end
   loop each local server and each server with references
-    D->>G: Check(profile, server, spec hash, executable sha256)
-    alt remembered
-      G-->>D: approved
-    else new or changed
-      G->>U: show command, executable, references (no values)
-      U-->>G: allow or deny
-      G-->>D: approved, denied or auto-denied
+    alt a reference's scheme has no enabled provider
+      D->>D: status error, no dialog
+    else every scheme has a provider
+      D->>G: Check(profile, server, spec hash, executable sha256)
+      alt remembered
+        G-->>D: approved
+      else new or changed
+        G->>U: show command, executable, references (no values)
+        U-->>G: allow or deny
+        G-->>D: approved, denied or auto-denied
+      end
     end
   end
   D->>S: store unresolved spec and token (token kept on re-apply)
-  D->>D: swap endpoints of added and changed servers, stop backends of removed and changed ones
+  D->>D: swap in endpoints of added and changed servers, close replaced endpoints, and stop backends of removed and changed ones
   D-->>C: per server status, URL, Authorization header, previously managed names
   C->>C: make git ignore the harness file, then merge entries into it
   C->>D: PUT /v1/profiles/{id}/managed (emitted names)
@@ -193,22 +194,6 @@ Still exposed: root, backend environments (sandbox tier), swap (use encrypted sw
   - A creation normally makes 1Password prompt; one within 1Password's authorization window (for example the retry after a transient error) may not. A cached client, the denial cooldown and service-account auth log nothing.
   - On Linux 1Password cannot read the non-dumpable daemon's `/proc/<pid>/exe`, so its prompt shows "Unknown Application" for the service and the terminal app when the daemon runs from a terminal (ADR 0012). The log line lets the user match the prompt to keyhole.
   - The daemon sets `onepassword.PromptHint` to `HardenedPromptHint(runtime.GOOS)`, so on Linux the line also carries a `hint` attribute saying so; the unhardened CLI (`keyhole secret test`) sets no hint.
-```mermaid
-flowchart TD
-  L[1Password lookup<br/>not answered by the resolver cache] --> DN{denial remembered<br/>and under 60 s old?}
-  DN -- yes --> ED[fail at once:<br/>authorization was denied; asks again after time]
-  DN -- no --> CC{cached client?}
-  CC -- yes --> CALL[SDK call]
-  CC -- no --> NEW[create client<br/>desktop auth: log 'asking 1Password to authorize keyhole']
-  NEW -- user denied the prompt --> REM[remember denial for 60 s] --> ED
-  NEW -- caller's context ended while waiting,<br/>e.g. behind an open prompt --> CTX[return context error]
-  NEW -- other error --> FAIL[return error, nothing cached]
-  NEW -- ok --> CALL
-  CALL -- ok --> OK[value]
-  CALL -- permanent error --> FAIL
-  CALL -- other error --> DROP[drop the client if still cached<br/>generation compare] --> RETRY[retry once with a new client] --> RES[return the retry's result]
-```
-
 - **Failed creation.** Not cached, except a creation the user denied at the desktop app's authorization prompt. That denial is remembered for 60 s on the one shared client:
   - It applies only with `auth = "desktop"`, only while the caller's context is live, and never to an error wrapping `context.Canceled` or `context.DeadlineExceeded`. Denials are recognised as described under Retry.
   - During the cooldown, every 1Password lookup (`op` and `op-env`, every profile) that the resolver cache does not answer returns the denial at once ("1Password authorization was denied; keyhole asks again after <time>") without creating a client, so requests do not prompt again.
@@ -219,6 +204,23 @@ flowchart TD
   - Errors are recognised from the SDK's typed errors and the core's message text; unrecognised errors count as connection errors.
   - A stopped, locked or restarted 1Password app therefore fails only the servers resolving 1Password references, and a later connection recovers without a daemon restart.
 - **Errors.** The Resolver's wrapper names the reference, so the provider's own errors (both schemes) do not repeat it.
+
+```mermaid
+flowchart TD
+  L[1Password lookup<br/>not answered by the resolver cache] --> CC{cached client?}
+  CC -- yes --> CALL[SDK call]
+  CC -- no --> DN{denial remembered<br/>and under 60 s old?}
+  DN -- yes --> ED[fail at once:<br/>authorization was denied; asks again after time]
+  DN -- no --> CX{caller's context ended,<br/>e.g. while waiting behind an open prompt?}
+  CX -- yes --> CTX[return context error,<br/>no client, no log line]
+  CX -- no --> NEW[create client<br/>service account: read token from the keyring<br/>desktop auth: log 'asking 1Password to authorize keyhole']
+  NEW -- user denied the prompt --> REM[remember denial for 60 s] --> ED
+  NEW -- other error --> FAIL[return error,<br/>no client cached]
+  NEW -- ok --> CALL
+  CALL -- ok --> OK[value]
+  CALL -- permanent error --> PERM[return error,<br/>client stays cached]
+  CALL -- other error --> DROP[drop the client if still cached<br/>generation compare] --> RETRY[retry once with a new client] --> RES[return the retry's result]
+```
 
 ### Approval
 
@@ -239,29 +241,32 @@ flowchart TD
   - `InFlight` attributes elicitation (only when exactly one call runs) and progress (by token) to callers; list-changed fans out to listeners.
   - `StopServer`/`StopProfile` stop a server's or profile's backends; shared backends stop when no profile holds them.
   - Idle backends (no calls for the idle timeout) are stopped by a 30 s sweep.
-  - A crashed or failed backend reconnects on the next `Acquire` after a backoff of 1 s, 2 s, 4 s ... 30 s. The backoff restarts from 1 s after a connection that stayed up 30 s.
+  - A crashed backend, or one whose connect failed, reconnects on the next `Acquire` after a backoff of 1 s, 2 s, 4 s ... 30 s. The backoff restarts from 1 s after a connection that stayed up 30 s.
   - `Backend.Err` wraps upstream errors as `server <name>: ...` without the backend URL.
   - A failed `Acquire` (gate denial, secret resolution, connect) is logged as a `backend start failed` warning with `server`, `profile` and the error (reference and variable names, never values; upstream errors sanitized), at most once per 30 s for the same profile, server and message. A cancelled caller or a closed manager is not logged.
   - `Close` stops all backends in parallel and waits at most 30 s.
+- `internal/proxy`: `Endpoint`, the MCP server for one (profile, server).
+  - Mirrors the backend's tools, prompts, resources and templates: synced on list requests without a cursor, before the first call, and in the background on upstream list-changed.
+  - Forwards `tools/call`, `prompts/get` and `resources/read`, acquiring the backend per request.
+  - Upstream elicitation is returned downstream as an input request (`e1`) with a random 128-bit request state. The parked upstream call resumes on the matching retry (same method and name, single use) and is cancelled after the elicitation TTL, when its request fails, or on `Close`. Clients without the elicitation capability get a decline.
+  - Progress is relayed under a fresh upstream token. Downstream cancellation cancels the upstream call. Upstream errors pass through `Backend.Err`.
+
+Backend lifecycle (per backend in `internal/backend`):
 
 ```mermaid
 stateDiagram-v2
   [*] --> Stopped
-  Stopped --> Connecting: Acquire (gate check, resolve secrets)
+  Stopped --> Connecting: Acquire passed the gate check
+  Connecting --> Stopped: secret resolution failed (no backoff)
   Connecting --> Running: connected
-  Connecting --> Backoff: gate denial, resolution or connect failed
+  Connecting --> Backoff: connect failed
   Running --> Stopped: idle timeout (30 s sweep), StopServer, StopProfile
   Running --> Backoff: crashed
   Backoff --> Connecting: next Acquire after 1 s, 2 s, 4 s ... 30 s
   Running --> [*]: Close
 ```
 
-A connection that stayed up 30 s resets the backoff to 1 s.
-- `internal/proxy`: `Endpoint`, the MCP server for one (profile, server).
-  - Mirrors the backend's tools, prompts, resources and templates: synced on list requests without a cursor, before the first call, and in the background on upstream list-changed.
-  - Forwards `tools/call`, `prompts/get` and `resources/read`, acquiring the backend per request.
-  - Upstream elicitation is returned downstream as an input request (`e1`) with a random 128-bit request state. The parked upstream call resumes on the matching retry (same method and name, single use) and is cancelled after the elicitation TTL, when its request fails, or on `Close`. Clients without the elicitation capability get a decline.
-  - Progress is relayed under a fresh upstream token. Downstream cancellation cancels the upstream call. Upstream errors pass through `Backend.Err`.
+A gate denial fails `Acquire` before the backend is touched, so it never backs off either.
 
 ### Data plane
 
@@ -305,20 +310,24 @@ A connection that stayed up 30 s resets the backoff to 1 s.
 
 `internal/daemon`: `Run` wires everything together.
 
+Start:
+
 ```mermaid
 flowchart LR
-  subgraph start[Start]
-    direction TB
-    S1[build resolver<br/>configured providers; service-account token from the keyring] --> S2[approval gate<br/>native dialog, or CLI queue when headless = cli, else error]
-    S2 --> S3[backend manager] --> S4[profile store<br/>state/profiles.json] --> S5[endpoints of every stored profile]
-    S5 --> S6[bind data plane<br/>URLs use the bound address] --> S7[bind control socket] --> S8[prune] --> S9[READY=1 to systemd<br/>Linux]
-  end
-  subgraph stop[Shutdown, on context cancel]
-    direction TB
-    T1[mutations answer 503<br/>wait for running ones] --> T2[STOPPING=1] --> T3[stop data plane and control servers]
-    T3 --> T4[close endpoints] --> T5[flush the store] --> T6[close the manager] --> T7[remove the socket]
-  end
+  S1[build resolver<br/>configured providers] --> S2[approval gate<br/>dialog, CLI queue<br/>or error] --> S3[backend manager] --> S4[open profile store<br/>state/profiles.json]
+  S4 --> S5[bind data plane<br/>URLs use the<br/>bound address] --> S6[bind control socket] --> S7[endpoints of every<br/>stored profile] --> S8[prune] --> S9[serve,<br/>prune hourly] --> S10[READY=1<br/>to systemd, Linux]
 ```
+
+Shutdown, on context cancel:
+
+```mermaid
+flowchart LR
+  T1[STOPPING=1] --> T2[stop data plane and<br/>control servers; closing the<br/>listener removes the socket] --> T3[refuse mutations with 503,<br/>wait for running ones] --> T4[close endpoints] --> T5[flush the store] --> T6[close the manager]
+```
+
+The approval gate uses the native dialog; without a GUI, the CLI queue when `approval.headless = "cli"`, else an error.
+
+The 1Password service-account token is read from the keyring when the 1Password client is first created, not at start.
 
 Apply follows the [Apply flow](#apply-flow). Details the diagram leaves out:
 
@@ -334,7 +343,7 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 - `internal/harden`: `Process()`, called first in `keyhole daemon`. Linux: `prctl(PR_SET_DUMPABLE, 0)` and `RLIMIT_CORE=0`. macOS: `PT_DENY_ATTACH` and `RLIMIT_CORE=0`. Other platforms: `errors.ErrUnsupported`. Failure is fatal. Dumpable resets on execve, so backends are unaffected.
 - `internal/service`: `Render`, `Install`, `Uninstall`, `Status` for the daemon service; the CLI is `keyhole service install|uninstall|status`. Files are 0644 and hold only the executable path and PATH. Home directory lookup failures are errors. Commands run through injectable `Options`; other platforms return `errors.ErrUnsupported`.
   - Linux writes the systemd user unit: `Type=notify`, `Restart=on-failure`, `LimitCORE=0`, `Environment=PATH=` captured at install (absolute entries only; control characters in the executable or PATH are refused), `ExecStart` quoted per systemd rules. It runs `systemctl --user daemon-reload` and `enable --now`, plus `restart` whenever the unit already existed, and prints the `import-environment` hint when `show-environment` lacks `DISPLAY` and `WAYLAND_DISPLAY`.
-  - macOS writes `~/Library/LaunchAgents/io.github.mahe-fi.keyhole.plist` (XML-escaped, PATH in `EnvironmentVariables`, core limit 0 in `SoftResourceLimits`/`HardResourceLimits`, logs to `~/Library/Logs/keyhole.log`). It uses `launchctl bootstrap`, then `bootout` and `bootstrap` when the plist changed, or `kickstart -k` otherwise. Uninstall always runs `bootout` and tolerates "not loaded".
+  - macOS writes `~/Library/LaunchAgents/io.github.mahe-fi.keyhole.plist` (XML-escaped, PATH in `EnvironmentVariables`, core limit 0 in `SoftResourceLimits`/`HardResourceLimits`, logs to `~/Library/Logs/keyhole.log`). If the agent is not loaded it runs `launchctl bootstrap`; if it is loaded and the plist changed, `bootout` then `bootstrap`; if it is loaded and unchanged, `kickstart -k`. Uninstall always runs `bootout` and tolerates "not loaded".
 
 ### Harness emitters
 
@@ -400,7 +409,7 @@ The sandbox must deny the agent:
 
 | Deny | Why |
 | --- | --- |
-| The control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories | Applying, revoking and approving (in `cli` mode) go through the socket; config and state decide what the daemon runs. |
+| The control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories | Applying, removing, revoking and approving (in `cli` mode) go through the socket. Config and state are keyhole's own files; the sandbox tier includes keeping them from tampering. |
 | Linux: the systemd user manager (all of `$XDG_RUNTIME_DIR/systemd/`, including its `private` socket) and the session bus (`$XDG_RUNTIME_DIR/bus`) | The dialog takes `DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY` from the user manager's environment, so a process that can run `systemctl --user set-environment` can point the dialog at a display it controls and approve it. The session bus is also the way to the keyring. |
 | The keyring (Linux through the session bus, macOS the login keychain) | It holds `${keyring:…}` values and a 1Password service-account token when one is configured. |
 | Writes to directories on the daemon's `PATH` (usually including `~/.local/bin`, `~/go/bin`, `/opt/homebrew/bin`) | Backend commands are found through that `PATH`. Pinning asks again when such a binary changes, but the dialog then shows the new path, or the same path with a new hash when the binary was overwritten in place, which is easy to approve by mistake. The dialog programs themselves come only from root-owned system directories, never from `PATH`. |
