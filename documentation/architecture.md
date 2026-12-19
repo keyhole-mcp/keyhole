@@ -395,7 +395,7 @@ flowchart TB
 - Secrets are resolved only for user-approved specs, via the GUI gate. The gate covers every local server, with or without references, so a process that reaches the control socket cannot make the daemon spawn a command without a dialog. With `approval.headless = "cli"` it can approve pending requests itself.
 - The harness file holds no secrets.
 - With 1Password desktop auth, other processes cannot read the vault without 1Password's per-app authorization.
-- The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other projects and processes from cross-calling. The data plane binds loopback only and checks Host and Origin against DNS rebinding.
+- The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other users and keeps one project's harness from calling another project's endpoint by accident. It does not stop a process of the same user, which can read every token from the state file (see the table below). The data plane binds loopback only and checks Host and Origin against DNS rebinding.
 
 A determined same-UID, unsandboxed attacker can defeat any user-space daemon. In particular:
 
@@ -411,7 +411,7 @@ The sandbox must deny the agent:
 
 | Deny | Why |
 | --- | --- |
-| The control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories | Applying, removing, revoking and approving (in `cli` mode) go through the socket. The config can switch on `cli` approval, providers and the env allowlist; the state holds every profile's endpoint token. |
+| The control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories | Applying, removing, revoking and approving (in `cli` mode) go through the socket. The config can switch on `cli` approval and providers, and extend the env allowlist; the state holds every profile's endpoint token. |
 | Linux: the systemd user manager (all of `$XDG_RUNTIME_DIR/systemd/`, including its `private` socket) and the session bus (`$XDG_RUNTIME_DIR/bus`) | The dialog takes `DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY` from the user manager's environment, so a process that can run `systemctl --user set-environment` can point the dialog at a display it controls and approve it. The session bus is also the way to the keyring. |
 | The keyring (Linux through the session bus, macOS the login keychain) | It holds `${keyring:…}` values and a 1Password service-account token when one is configured. |
 | Writes to directories on the daemon's `PATH` (usually including `~/.local/bin`, `~/go/bin`, `/opt/homebrew/bin`) | Backend commands are found through that `PATH`. Pinning asks again when such a binary changes, but the dialog then shows the new path, or the same path with a new hash when the binary was overwritten in place, which is easy to approve by mistake. The dialog programs themselves come only from root-owned system directories, never from `PATH`. |
