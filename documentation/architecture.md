@@ -65,7 +65,7 @@ sequenceDiagram
     end
   end
   D->>S: store unresolved spec and token (token kept on re-apply)
-  D->>D: swap in endpoints of added and changed servers, close replaced endpoints, and stop backends of removed and changed ones
+  D->>D: swap in endpoints of added and changed servers, close the old endpoints and stop the backends of removed and changed ones
   D-->>C: per server status, URL, Authorization header, previously managed names
   C->>C: make git ignore the harness file, then merge entries into it
   C->>D: PUT /v1/profiles/{id}/managed (emitted names)
@@ -205,6 +205,8 @@ Still exposed: root, backend environments (sandbox tier), swap (use encrypted sw
   - A stopped, locked or restarted 1Password app therefore fails only the servers resolving 1Password references, and a later connection recovers without a daemon restart.
 - **Errors.** The Resolver's wrapper names the reference, so the provider's own errors (both schemes) do not repeat it.
 
+How a 1Password lookup proceeds:
+
 ```mermaid
 flowchart TD
   L[1Password lookup<br/>not answered by the resolver cache] --> CC{cached client?}
@@ -266,7 +268,7 @@ stateDiagram-v2
   Running --> [*]: Close
 ```
 
-A gate denial fails `Acquire` before the backend is touched, so it never backs off either.
+A gate denial fails `Acquire` before the backend is touched, so it never backs off either. A failed resolution adds no failure, but a backoff already running still applies to the next `Acquire`. A connect that fails because the caller cancelled is not counted as a failure.
 
 ### Data plane
 
@@ -327,7 +329,7 @@ flowchart LR
 
 The approval gate uses the native dialog; without a GUI, the CLI queue when `approval.headless = "cli"`, else an error.
 
-The 1Password service-account token is read from the keyring when the 1Password client is first created, not at start.
+The 1Password service-account token is read from the keyring each time a 1Password client is created, not at start.
 
 Apply follows the [Apply flow](#apply-flow). Details the diagram leaves out:
 
@@ -409,7 +411,7 @@ The sandbox must deny the agent:
 
 | Deny | Why |
 | --- | --- |
-| The control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories | Applying, removing, revoking and approving (in `cli` mode) go through the socket. Config and state are keyhole's own files; the sandbox tier includes keeping them from tampering. |
+| The control socket (`$XDG_RUNTIME_DIR/keyhole/control.sock` on Linux, `~/Library/Application Support/keyhole/control.sock` on macOS) and the config and state directories | Applying, removing, revoking and approving (in `cli` mode) go through the socket. The config can switch on `cli` approval, providers and the env allowlist; the state holds every profile's endpoint token. |
 | Linux: the systemd user manager (all of `$XDG_RUNTIME_DIR/systemd/`, including its `private` socket) and the session bus (`$XDG_RUNTIME_DIR/bus`) | The dialog takes `DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY` from the user manager's environment, so a process that can run `systemctl --user set-environment` can point the dialog at a display it controls and approve it. The session bus is also the way to the keyring. |
 | The keyring (Linux through the session bus, macOS the login keychain) | It holds `${keyring:…}` values and a 1Password service-account token when one is configured. |
 | Writes to directories on the daemon's `PATH` (usually including `~/.local/bin`, `~/go/bin`, `/opt/homebrew/bin`) | Backend commands are found through that `PATH`. Pinning asks again when such a binary changes, but the dialog then shows the new path, or the same path with a new hash when the binary was overwritten in place, which is easy to approve by mistake. The dialog programs themselves come only from root-owned system directories, never from `PATH`. |
