@@ -27,7 +27,7 @@ import (
 // "keyhole-spike" in it. Common settings:
 //
 //	KEYHOLE_TEST_OP_WRITE_VAULT=<vault name>   required
-//	KEYHOLE_TEST_OP_ACCOUNT=<account>          optional, the desktop account
+//	KEYHOLE_TEST_OP_ACCOUNT=<account>          required, the desktop account name
 //
 // TestManualWriteRoundTrip, with the app unlocked:
 //
@@ -78,6 +78,9 @@ func spikeClient(t *testing.T) (*sdk.Client, string) {
 	if vaultName == "" {
 		t.Skip("set KEYHOLE_TEST_OP_WRITE_VAULT to a throwaway vault")
 	}
+	if os.Getenv("KEYHOLE_TEST_OP_ACCOUNT") == "" {
+		t.Skip("set KEYHOLE_TEST_OP_ACCOUNT to the 1Password account name (desktop auth needs it)")
+	}
 	ctx := context.Background() // the SDK ignores it; calls are bounded instead
 	var c *sdk.Client
 	if ok, _ := bounded(t, "NewClient", func() error {
@@ -108,10 +111,31 @@ func spikeClient(t *testing.T) (*sdk.Client, string) {
 		return err
 	}); ok {
 		t.Logf("vault type %s, %d accessors", v.VaultType, len(v.Access))
+		logAccessors(t, c, v.Access)
 	} else {
 		t.Logf("vault type %s, accessors unknown", vaults[i].VaultType)
 	}
 	return c, id
+}
+
+// logAccessors logs each accessor's type and permission bits, and for a
+// group its group type: never names or ids.
+func logAccessors(t *testing.T, c *sdk.Client, access []sdk.VaultAccess) {
+	t.Helper()
+	for i, a := range access {
+		kind := string(a.AccessorType)
+		if a.AccessorType == sdk.VaultAccessorTypeGroup {
+			var g sdk.Group
+			if ok, _ := bounded(t, fmt.Sprintf("Groups.Get %d", i), func() error {
+				var err error
+				g, err = c.Groups().Get(context.Background(), a.AccessorUuid, sdk.GroupGetParams{})
+				return err
+			}); ok {
+				kind += "/" + string(g.GroupType)
+			}
+		}
+		t.Logf("accessor %d: %s, permissions %#x", i, kind, a.Permissions)
+	}
 }
 
 // bounded runs f in a goroutine and stops waiting after callTimeout, as
@@ -320,6 +344,9 @@ func TestManualWriteRoundTrip(t *testing.T) {
 func TestManualWriteLocked(t *testing.T) {
 	if os.Getenv("KEYHOLE_TEST_OP_LOCKED") == "" {
 		t.Skip("lock the 1Password app, then set KEYHOLE_TEST_OP_LOCKED=1")
+	}
+	if os.Getenv("KEYHOLE_TEST_OP_ACCOUNT") == "" {
+		t.Skip("set KEYHOLE_TEST_OP_ACCOUNT to the 1Password account name (desktop auth needs it)")
 	}
 	// The SDK's desktop calls ignore their context and block, so each call
 	// runs in a goroutine and the test stops waiting at callTimeout, as
