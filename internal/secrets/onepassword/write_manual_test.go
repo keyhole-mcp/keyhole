@@ -78,19 +78,22 @@ func spikeClient(t *testing.T) (*sdk.Client, string) {
 	if vaultName == "" {
 		t.Skip("set KEYHOLE_TEST_OP_WRITE_VAULT to a throwaway vault")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	start := time.Now()
-	c, err := newSpikeClient(ctx)
-	t.Logf("NewClient: %v", time.Since(start))
-	if err != nil {
-		t.Fatalf("NewClient: %s", errType(err))
+	ctx := context.Background() // the SDK ignores it; calls are bounded instead
+	var c *sdk.Client
+	if ok, _ := bounded(t, "NewClient", func() error {
+		var err error
+		c, err = newSpikeClient(ctx)
+		return err
+	}); !ok {
+		t.FailNow()
 	}
-	start = time.Now()
-	vaults, err := c.Vaults().List(ctx)
-	t.Logf("Vaults.List: %v", time.Since(start))
-	if err != nil {
-		t.Fatalf("Vaults.List: %s", errType(err))
+	var vaults []sdk.VaultOverview
+	if ok, _ := bounded(t, "Vaults.List", func() error {
+		var err error
+		vaults, err = c.Vaults().List(ctx)
+		return err
+	}); !ok {
+		t.FailNow()
 	}
 	i := slices.IndexFunc(vaults, func(v sdk.VaultOverview) bool { return v.Title == vaultName })
 	if i < 0 {
@@ -98,20 +101,25 @@ func spikeClient(t *testing.T) (*sdk.Client, string) {
 	}
 	id := vaults[i].ID
 	accessors := true
-	start = time.Now()
-	v, err := c.Vaults().Get(ctx, id, sdk.VaultGetParams{Accessors: &accessors})
-	if err != nil {
-		t.Logf("Vaults.Get with accessors: %v, %s (vault type %s)", time.Since(start), errType(err), vaults[i].VaultType)
+	var v sdk.Vault
+	if ok, _ := bounded(t, "Vaults.Get with accessors", func() error {
+		var err error
+		v, err = c.Vaults().Get(ctx, id, sdk.VaultGetParams{Accessors: &accessors})
+		return err
+	}); ok {
+		t.Logf("vault type %s, %d accessors", v.VaultType, len(v.Access))
 	} else {
-		t.Logf("Vaults.Get with accessors: %v, vault type %s, %d accessors", time.Since(start), v.VaultType, len(v.Access))
+		t.Logf("vault type %s, accessors unknown", vaults[i].VaultType)
 	}
 	return c, id
 }
 
 // bounded runs f in a goroutine and stops waiting after callTimeout, as
 // keyhole would: the SDK's desktop calls ignore their context and block. It
-// reports whether f succeeded and whether the wait timed out.
-func bounded(t *testing.T, name string, f func() error) (ok, timedOut bool) {
+// reports whether f succeeded and, if the wait timed out, returns the
+// abandoned call's channel so the caller can check later whether it returned.
+// The goroutine never logs, so it may outlive the test.
+func bounded(t *testing.T, name string, f func() error) (ok bool, abandoned <-chan error) {
 	t.Helper()
 	done := make(chan error, 1)
 	start := time.Now()
@@ -119,10 +127,21 @@ func bounded(t *testing.T, name string, f func() error) (ok, timedOut bool) {
 	select {
 	case err := <-done:
 		t.Logf("%s: %v, %s", name, time.Since(start), errType(err))
-		return err == nil, false
+		return err == nil, nil
 	case <-time.After(callTimeout):
 		t.Logf("%s: no answer after %v", name, callTimeout)
-		return false, true
+		return false, done
+	}
+}
+
+// reportAbandoned logs whether an abandoned call has returned by now.
+func reportAbandoned(t *testing.T, name string, abandoned <-chan error) {
+	t.Helper()
+	select {
+	case err := <-abandoned:
+		t.Logf("%s: the abandoned call returned: %s", name, errType(err))
+	default:
+		t.Logf("%s: the abandoned call is still blocked", name)
 	}
 }
 
@@ -185,45 +204,42 @@ func fieldIDs(item sdk.Item) []string {
 // createSpikeItem creates an item and registers its deletion.
 func createSpikeItem(t *testing.T, c *sdk.Client, vaultID, value string) sdk.Item {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
 	section := spikeSection
-	start := time.Now()
-	item, err := c.Items().Create(ctx, sdk.ItemCreateParams{
-		Category: sdk.ItemCategoryAPICredentials,
-		VaultID:  vaultID,
-		Title:    "keyhole spike " + time.Now().Format(time.RFC3339),
-		Tags:     []string{spikeTag},
-		Sections: []sdk.ItemSection{{ID: spikeSection, Title: "OAuth"}},
-		Fields: []sdk.ItemField{{
-			ID: spikeField, Title: spikeField, SectionID: &section,
-			FieldType: sdk.ItemFieldTypeConcealed, Value: value,
-		}},
+	var item sdk.Item
+	ok, _ := bounded(t, "Items.Create", func() error {
+		var err error
+		item, err = c.Items().Create(context.Background(), sdk.ItemCreateParams{
+			Category: sdk.ItemCategoryAPICredentials,
+			VaultID:  vaultID,
+			Title:    "keyhole spike " + time.Now().Format(time.RFC3339),
+			Tags:     []string{spikeTag},
+			Sections: []sdk.ItemSection{{ID: spikeSection, Title: "OAuth"}},
+			Fields: []sdk.ItemField{{
+				ID: spikeField, Title: spikeField, SectionID: &section,
+				FieldType: sdk.ItemFieldTypeConcealed, Value: value,
+			}},
+		})
+		return err
 	})
-	t.Logf("Items.Create: %v", time.Since(start))
-	if err != nil {
-		t.Fatalf("Items.Create: %s", errType(err))
+	if !ok {
+		t.FailNow()
 	}
 	t.Logf("created version %d, field ids %v", item.Version, fieldIDs(item))
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		defer cancel()
-		start := time.Now()
-		err := c.Items().Delete(ctx, vaultID, item.ID)
-		t.Logf("Items.Delete: %v, %s", time.Since(start), errType(err))
-		if err == nil {
+		if ok, _ := bounded(t, "Items.Delete", func() error {
+			return c.Items().Delete(context.Background(), vaultID, item.ID)
+		}); ok {
 			return
 		}
 		// After a lock or an idle wait the old client may be expired; a new
 		// one may prompt again.
-		rctx, rcancel := context.WithTimeout(context.Background(), callTimeout)
-		defer rcancel()
-		fresh, ferr := newSpikeClient(rctx)
-		if ferr == nil {
-			ferr = fresh.Items().Delete(rctx, vaultID, item.ID)
-		}
-		t.Logf("Items.Delete with a new client: %s", errType(ferr))
-		if ferr != nil {
+		if ok, _ := bounded(t, "Items.Delete with a new client", func() error {
+			fresh, err := newSpikeClient(context.Background())
+			if err != nil {
+				return err
+			}
+			return fresh.Items().Delete(context.Background(), vaultID, item.ID)
+		}); !ok {
 			t.Errorf("delete item %s by hand", item.ID)
 		}
 	})
@@ -298,16 +314,20 @@ func TestManualWriteLocked(t *testing.T) {
 	// runs in a goroutine and the test stops waiting at callTimeout, as
 	// keyhole would. Errors are the result here, so they are logged, not
 	// fatal.
-	timedOut := false
+	var abandoned <-chan error
+	var abandonedName string
 	defer func() {
-		if timedOut {
+		if abandoned != nil {
 			t.Log("stopped waiting; staying alive 60 s: is the prompt still on screen?")
 			time.Sleep(60 * time.Second)
+			reportAbandoned(t, abandonedName, abandoned)
 		}
 	}()
 	call := func(name string, f func() error) bool {
-		ok, to := bounded(t, name+" while locked", f)
-		timedOut = timedOut || to
+		ok, a := bounded(t, name+" while locked", f)
+		if a != nil {
+			abandoned, abandonedName = a, name
+		}
 		return ok
 	}
 	var c *sdk.Client
@@ -340,16 +360,23 @@ func TestManualWriteAfterLock(t *testing.T) {
 	time.Sleep(wait)
 
 	var got sdk.Item
-	if ok, _ := bounded(t, "Items.Get after wait", func() error {
+	if ok, a := bounded(t, "Items.Get after wait", func() error {
 		var err error
 		got, err = c.Items().Get(context.Background(), vaultID, item.ID)
 		return err
 	}); !ok {
+		if a != nil {
+			time.Sleep(60 * time.Second)
+			reportAbandoned(t, "Items.Get after wait", a)
+		}
 		return
 	}
 	setFieldValue(&got, dummyValue(t))
-	bounded(t, "Items.Put after wait", func() error {
+	if _, a := bounded(t, "Items.Put after wait", func() error {
 		_, err := c.Items().Put(context.Background(), got)
 		return err
-	})
+	}); a != nil {
+		time.Sleep(60 * time.Second)
+		reportAbandoned(t, "Items.Put after wait", a)
+	}
 }
