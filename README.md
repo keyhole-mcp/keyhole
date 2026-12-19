@@ -42,6 +42,7 @@ Why each matters is in [architecture.md](documentation/architecture.md#threat-mo
 - **Server stderr is logged.** If a server prints a secret to stderr, it lands in the daemon log. Set `log_level = "warn"` to drop server output.
 - **Memory.** The daemon blocks core dumps and debugger attach (on Linux it is non-dumpable; on macOS it denies ptrace), but not root, swap (use encrypted swap) or, on macOS, tools with `task_for_pid` access.
 - **`approval.headless = "cli"`** lets any process of your user approve requests; use it only on a headless machine.
+- **Keyring items are readable by any process of your user** while the keyring is unlocked, on both platforms. Secret Service has no per-app access control, and on macOS keyhole stores Keychain items through `/usr/bin/security`, so the Keychain's per-app access list trusts that tool, not keyhole, and any process can read them with `security find-generic-password` without a prompt. This covers `${keyring:…}` values and a 1Password service-account token. For anything sensitive use 1Password with desktop auth, or a sandbox that blocks the keyring.
 
 Details: [documentation/architecture.md](documentation/architecture.md#threat-model).
 
@@ -111,6 +112,8 @@ max_denials = 3                 # auto-deny after this many denials
 ### OS keyring
 
 Enabled by default (Secret Service on Linux, Keychain on macOS; service name `keyhole`).
+
+No other program needs your approval to read these items, on macOS either; see Known limits.
 
 ```
 keyhole secret set github-token          # reads the value without echo
