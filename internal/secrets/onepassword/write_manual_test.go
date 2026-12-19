@@ -188,7 +188,17 @@ func createSpikeItem(t *testing.T, c *sdk.Client, vaultID, value string) sdk.Ite
 		start := time.Now()
 		err := c.Items().Delete(ctx, vaultID, item.ID)
 		t.Logf("Items.Delete: %v, %s", time.Since(start), errType(err))
-		if err != nil {
+		if err == nil {
+			return
+		}
+		// After a lock or an idle wait the old client may be expired; a new
+		// one may prompt again.
+		fresh, ferr := newSpikeClient(ctx)
+		if ferr == nil {
+			ferr = fresh.Items().Delete(ctx, vaultID, item.ID)
+		}
+		t.Logf("Items.Delete with a new client: %s", errType(ferr))
+		if ferr != nil {
 			t.Errorf("delete item %s by hand", item.ID)
 		}
 	})
