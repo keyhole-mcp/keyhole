@@ -43,8 +43,9 @@ import (
 // Record whether a new client prompted (unlock or authorization), how long it
 // took and the error. Run it three times: answering the prompt, dismissing
 // it, and leaving it unanswered until the 2-minute call timeout. For the last
-// run, record whether 1Password closes the prompt when the test stops
-// waiting, or leaves it on screen.
+// run the test stays alive 60 s after the timeout: record whether 1Password
+// closes the prompt when the call stops waiting, when the process exits, or
+// neither.
 //
 // TestManualWriteAfterLock, starting unlocked: it authorizes, creates an item,
 // then waits KEYHOLE_TEST_OP_WAIT (a Go duration) before reading and updating
@@ -278,6 +279,13 @@ func TestManualWriteLocked(t *testing.T) {
 	// Errors are the result here, so they are logged, not fatal.
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
+	var err error
+	defer func() {
+		if errors.Is(err, context.DeadlineExceeded) {
+			t.Log("call timed out; staying alive 60 s: is the prompt still on screen?")
+			time.Sleep(60 * time.Second)
+		}
+	}()
 	start := time.Now()
 	c, err := newSpikeClient(ctx)
 	t.Logf("NewClient while locked: %v, %s", time.Since(start), errType(err))
