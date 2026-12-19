@@ -42,9 +42,9 @@ import (
 //
 // Record whether a new client prompted (unlock or authorization), how long it
 // took and the error. Run it three times: answering the prompt, dismissing
-// it, and leaving it unanswered until the 2-minute call timeout. For the last
-// run the test stays alive 60 s after the timeout: record whether 1Password
-// closes the prompt when the call stops waiting, when the process exits, or
+// it, and leaving it unanswered until the test stops waiting after 2 minutes.
+// For the last run the test stays alive 60 s more: record whether 1Password
+// closes the prompt when the test stops waiting, when the process exits, or
 // neither.
 //
 // TestManualWriteAfterLock, starting unlocked: it authorizes, creates an item,
@@ -106,6 +106,24 @@ func spikeClient(t *testing.T) (*sdk.Client, string) {
 		t.Logf("Vaults.Get with accessors: %v, vault type %s, %d accessors", time.Since(start), v.VaultType, len(v.Access))
 	}
 	return c, id
+}
+
+// bounded runs f in a goroutine and stops waiting after callTimeout, as
+// keyhole would: the SDK's desktop calls ignore their context and block. It
+// reports whether f succeeded and whether the wait timed out.
+func bounded(t *testing.T, name string, f func() error) (ok, timedOut bool) {
+	t.Helper()
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		t.Logf("%s: %v, %s", name, time.Since(start), errType(err))
+		return err == nil, false
+	case <-time.After(callTimeout):
+		t.Logf("%s: no answer after %v", name, callTimeout)
+		return false, true
+	}
 }
 
 func dummyValue(t *testing.T) string {
@@ -276,26 +294,37 @@ func TestManualWriteLocked(t *testing.T) {
 	if os.Getenv("KEYHOLE_TEST_OP_LOCKED") == "" {
 		t.Skip("lock the 1Password app, then set KEYHOLE_TEST_OP_LOCKED=1")
 	}
-	// Errors are the result here, so they are logged, not fatal.
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	var err error
+	// The SDK's desktop calls ignore their context and block, so each call
+	// runs in a goroutine and the test stops waiting at callTimeout, as
+	// keyhole would. Errors are the result here, so they are logged, not
+	// fatal.
+	timedOut := false
 	defer func() {
-		if errors.Is(err, context.DeadlineExceeded) {
-			t.Log("call timed out; staying alive 60 s: is the prompt still on screen?")
+		if timedOut {
+			t.Log("stopped waiting; staying alive 60 s: is the prompt still on screen?")
 			time.Sleep(60 * time.Second)
 		}
 	}()
-	start := time.Now()
-	c, err := newSpikeClient(ctx)
-	t.Logf("NewClient while locked: %v, %s", time.Since(start), errType(err))
-	if err != nil {
+	call := func(name string, f func() error) bool {
+		ok, to := bounded(t, name+" while locked", f)
+		timedOut = timedOut || to
+		return ok
+	}
+	var c *sdk.Client
+	if !call("NewClient", func() error {
+		var err error
+		c, err = newSpikeClient(context.Background())
+		return err
+	}) {
 		return
 	}
 	for i := range 2 {
-		start = time.Now()
-		_, err = c.Vaults().List(ctx)
-		t.Logf("Vaults.List %d while locked: %v, %s", i+1, time.Since(start), errType(err))
+		if !call(fmt.Sprintf("Vaults.List %d", i+1), func() error {
+			_, err := c.Vaults().List(context.Background())
+			return err
+		}) {
+			return
+		}
 	}
 }
 
@@ -310,18 +339,17 @@ func TestManualWriteAfterLock(t *testing.T) {
 	t.Logf("waiting %v: lock 1Password now, or leave it idle", wait)
 	time.Sleep(wait)
 
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	start := time.Now()
-	got, err := c.Items().Get(ctx, vaultID, item.ID)
-	t.Logf("Items.Get after wait: %v, %s", time.Since(start), errType(err))
-	if err != nil {
+	var got sdk.Item
+	if ok, _ := bounded(t, "Items.Get after wait", func() error {
+		var err error
+		got, err = c.Items().Get(context.Background(), vaultID, item.ID)
+		return err
+	}); !ok {
 		return
 	}
 	setFieldValue(&got, dummyValue(t))
-	ctx2, cancel2 := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel2()
-	start = time.Now()
-	_, err = c.Items().Put(ctx2, got)
-	t.Logf("Items.Put after wait: %v, %s", time.Since(start), errType(err))
+	bounded(t, "Items.Put after wait", func() error {
+		_, err := c.Items().Put(context.Background(), got)
+		return err
+	})
 }

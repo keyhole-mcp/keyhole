@@ -1,6 +1,6 @@
 # 0016. OAuth sign-in through the approval gate
 
-Status: Accepted
+Status: Accepted, amended by 0019
 
 ## Context
 
