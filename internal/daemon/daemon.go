@@ -473,7 +473,7 @@ func (b builtinState) Facts(id, name string, s spec.Server) builtin.ServerFacts 
 	f.NeedsApproval = r.NeedsApproval()
 	f.Gate = b.d.gate.State(r)
 	for _, pe := range b.d.gate.Pending() {
-		if pe.Request.Profile == id && pe.Request.Server == name {
+		if pe.Request.Profile == id && pe.Request.Server == name && pe.Request.SpecHash == r.SpecHash && pe.Request.ExecSHA256 == r.ExecSHA256 {
 			f.PendingID = pe.ID
 		}
 	}
