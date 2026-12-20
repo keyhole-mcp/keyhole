@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -14,6 +15,9 @@ func TestMain(m *testing.M) { os.Exit(Main(m)) }
 // TestRemoveTestServerDeletesBuildDir: the directory BuildTestServer builds
 // into is removed afterwards, so test runs do not fill the temp directory.
 func TestRemoveTestServerDeletesBuildDir(t *testing.T) {
+	// Removing the build mid-run leaves the once-only build done; reset it
+	// so a later run (-count > 1) builds again.
+	t.Cleanup(func() { buildOnce, buildPath, buildErr = sync.Once{}, "", nil })
 	p := BuildTestServer(t)
 	if _, err := os.Stat(p); err != nil {
 		t.Fatalf("built server missing: %v", err)
