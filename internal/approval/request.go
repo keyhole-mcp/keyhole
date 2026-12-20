@@ -50,10 +50,9 @@ type Request struct {
 	Stdio      bool // a local process; always needs approval
 }
 
-// NeedsApproval reports whether the request must pass the gate: every local
-// process, and any server that references secrets. Remote servers without
-// references have no process and no secrets.
-func (r Request) NeedsApproval() bool { return r.Stdio || len(r.Refs) > 0 }
+// NeedsApproval reports whether the request must pass the gate, by the same
+// rule as spec.Server.NeedsApproval.
+func (r Request) NeedsApproval() bool { return spec.NeedsApproval(r.Stdio, len(r.Refs)) }
 
 // NewRequest builds the approval request for a server spec, resolving and
 // hashing the executable for stdio servers.

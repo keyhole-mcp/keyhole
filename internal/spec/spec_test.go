@@ -145,6 +145,20 @@ func TestValidateRejectsReservedName(t *testing.T) {
 	}
 }
 
+// NeedsApproval is the one rule behind spec.Server.NeedsApproval and
+// approval.Request.NeedsApproval.
+func TestNeedsApprovalRule(t *testing.T) {
+	for _, c := range []struct {
+		stdio bool
+		refs  int
+		want  bool
+	}{{false, 0, false}, {true, 0, true}, {false, 1, true}, {true, 2, true}} {
+		if got := NeedsApproval(c.stdio, c.refs); got != c.want {
+			t.Errorf("NeedsApproval(%v, %d) = %v", c.stdio, c.refs, got)
+		}
+	}
+}
+
 func TestServerNeedsApproval(t *testing.T) {
 	for _, tc := range []struct {
 		s    Server

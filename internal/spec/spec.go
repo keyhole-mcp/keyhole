@@ -174,11 +174,16 @@ func ParseEnvFrom(e string) (subst.Ref, error) {
 	return subst.Ref{Scheme: scheme, Path: ref}, nil
 }
 
+// NeedsApproval is the rule for the approval gate: every local process, and
+// any server that references secrets. Remote servers without references have
+// no process and no secrets. approval.Request.NeedsApproval applies it too.
+func NeedsApproval(stdio bool, refs int) bool { return stdio || refs > 0 }
+
 // NeedsApproval reports whether starting the server goes through the
-// approval gate: every local server, and remote ones with references.
+// approval gate.
 func (s Server) NeedsApproval() bool {
 	k, _ := s.Kind()
-	return k == "stdio" || len(s.Refs()) > 0
+	return NeedsApproval(k == "stdio", len(s.Refs()))
 }
 
 // Refs lists the unique references the server needs, including envFrom
