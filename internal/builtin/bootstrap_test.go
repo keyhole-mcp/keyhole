@@ -92,3 +92,19 @@ func TestBootstrapCoversRules(t *testing.T) {
 		}
 	}
 }
+
+// Clients that show only structuredContent, as Claude Code does, must still
+// get the guide.
+func TestBootstrapStructuredHasGuide(t *testing.T) {
+	res := call(t, newFake(), "bootstrap", map[string]any{})
+	out := structured[map[string]any](t, res)
+	g, _ := out["guide"].(string)
+	for _, w := range []string{"keyhole apply", `"mcpServers"`, "${keyring:"} {
+		if !strings.Contains(g, w) {
+			t.Errorf("structured guide lacks %q", w)
+		}
+	}
+	if g != text(res) {
+		t.Error("structured guide differs from the text content")
+	}
+}

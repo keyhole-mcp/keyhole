@@ -21,6 +21,7 @@ var bootstrapTmpl = template.Must(template.New("bootstrap").Parse(bootstrapSourc
 
 // BootstrapOutput is the structured result of the bootstrap tool.
 type BootstrapOutput struct {
+	Guide   string       `json:"guide" jsonschema:"setup guide: workflow, keyhole.json format, reference syntax, examples and rules"`
 	Schemes []SchemeInfo `json:"schemes" jsonschema:"reference schemes and whether this daemon has them enabled"`
 	Servers []string     `json:"servers" jsonschema:"server names in this project's applied keyhole.json"`
 }
@@ -56,5 +57,6 @@ func (s *Server) bootstrap(context.Context, *mcp.CallToolRequest, struct{}) (*mc
 	if err := bootstrapTmpl.Execute(&b, out); err != nil {
 		return nil, BootstrapOutput{}, err
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, out, nil
+	out.Guide = b.String()
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Guide}}}, out, nil
 }

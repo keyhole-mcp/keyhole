@@ -31,7 +31,13 @@ type ValidateOutput struct {
 	Changed   []string  `json:"changed"`
 	Removed   []string  `json:"removed"`
 	Approvals []string  `json:"approvals" jsonschema:"added or changed servers for which apply shows the user an approval dialog"`
+	Next      string    `json:"next" jsonschema:"what to do next"`
 }
+
+const (
+	nextFix   = "fix keyhole.json and call validate again."
+	nextApply = "the user runs keyhole apply in the project and answers any approval dialogs; you never handle secret values."
+)
 
 // Problem is one reason a server cannot start as written.
 type Problem struct {
@@ -50,9 +56,11 @@ func (s *Server) validate(_ context.Context, _ *mcp.CallToolRequest, in Validate
 	}
 	if err != nil {
 		out.Errors = append(out.Errors, err.Error())
+		out.Next = nextFix
 		return textResult(out), out, nil
 	}
 	out.OK = true
+	out.Next = nextApply
 	names := make([]string, 0, len(f.MCPServers))
 	for n := range f.MCPServers {
 		names = append(names, n)
@@ -111,6 +119,7 @@ func textResult(out ValidateOutput) *mcp.CallToolResult {
 		for _, e := range out.Errors {
 			fmt.Fprintf(&b, "- %s\n", e)
 		}
+		fmt.Fprintf(&b, "Next: %s\n", out.Next)
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}
 	}
 	b.WriteString("keyhole apply would accept this keyhole.json.\n")
@@ -132,6 +141,6 @@ func textResult(out ValidateOutput) *mcp.CallToolResult {
 	if len(out.Added)+len(out.Changed)+len(out.Removed) == 0 {
 		b.WriteString("Nothing changes compared with the spec last applied.\n")
 	}
-	b.WriteString("Next: the user runs keyhole apply in the project and answers any approval dialogs; you never handle secret values.\n")
+	fmt.Fprintf(&b, "Next: %s\n", out.Next)
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}
 }

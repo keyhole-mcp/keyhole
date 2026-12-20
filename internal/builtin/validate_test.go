@@ -132,3 +132,17 @@ func TestValidateNoApprovalForServersWithProblems(t *testing.T) {
 		t.Fatalf("approvals = %v, want [c]", out.Approvals)
 	}
 }
+
+// Clients that show only structuredContent must still get the next step.
+func TestValidateStructuredHasNext(t *testing.T) {
+	for doc, want := range map[string]string{
+		`{"mcpServers":{"a":{"url":"https://example.com/mcp"}}}`: "keyhole apply",
+		`{"mcpServers":`: "validate",
+	} {
+		res := call(t, newFake(), "validate", map[string]any{"spec": doc})
+		next, _ := structured[map[string]any](t, res)["next"].(string)
+		if !strings.Contains(next, want) || !strings.Contains(text(res), next) {
+			t.Errorf("%s: next = %q, text %q", doc, next, text(res))
+		}
+	}
+}
