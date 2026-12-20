@@ -10,14 +10,11 @@ Supported platforms: Linux and macOS (amd64, arm64).
 
 A project with two authenticated servers: GitHub's MCP server run locally with a token from 1Password, and a remote server that takes a bearer token from the OS keyring. Each step links to its full section.
 
-1. **Install and start the daemon at login** ([Install](#install)):
+1. **Install keyhole and the servers' commands** ([Install](#install)). Desktop auth for 1Password needs a CGO build: have a C compiler installed, or use a release tarball. Install `github-mcp-server` too, in a directory on your `PATH`.
 
    ```
    go install github.com/mahe-fi/keyhole/cmd/keyhole@latest
-   keyhole service install
    ```
-
-   On Linux, if `install` prints a `systemctl --user import-environment ...` line, run it, or the approval dialog cannot appear.
 
 2. **Enable 1Password** in the daemon config, `~/.config/keyhole/config.toml` on Linux or `~/Library/Application Support/keyhole/config.toml` on macOS ([Configure providers](#configure-providers)). The OS keyring is enabled by default.
 
@@ -28,7 +25,15 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
    account = "my-account-name"
    ```
 
-3. **Store and check your secrets.** `secret test` prints only the value's size.
+3. **Start the daemon at login** ([Run the daemon at login](#run-the-daemon-at-login)). The daemon reads its config only when it starts, and finds commands with the `PATH` your shell has now. After changing either, run `keyhole service install` again: it stores the new `PATH` and restarts the daemon.
+
+   ```
+   keyhole service install
+   ```
+
+   On Linux, if `install` prints a `systemctl --user import-environment ...` line, run it, or the approval dialog cannot appear.
+
+4. **Store and check your secrets.** `secret test` prints only the value's size.
 
    ```
    keyhole secret set docs-token
@@ -36,7 +41,7 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
    keyhole secret test '${op://Engineering/GitHub/token}'
    ```
 
-4. **Write `keyhole.json`** in the project root and commit it ([keyhole.json](#keyholejson)). It holds references only.
+5. **Write `keyhole.json`** in the project root and commit it ([keyhole.json](#keyholejson)). It holds references only.
 
    ```json
    {
@@ -55,14 +60,14 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
    }
    ```
 
-5. **Apply it and start the harness** ([Usage](#usage)):
+6. **Apply it and start the harness** ([Usage](#usage)):
 
    ```
    keyhole apply                   # Codex: keyhole apply --harness codex
    MCP_TIMEOUT=90000 claude
    ```
 
-   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes a gitignored `.mcp.json` with local URLs and an endpoint token. `MCP_TIMEOUT` gives Claude Code time to wait for a dialog on its first connection.
+   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes the harness file (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex), gitignored, with local URLs and an endpoint token. Secrets are resolved only when the harness first connects, so that is when 1Password asks you to authorize keyhole; `MCP_TIMEOUT` gives Claude Code time to wait for that prompt or an approval dialog. Claude Code also asks you to trust the project's MCP servers on first use.
 
 Run `keyhole apply` again whenever `keyhole.json` changes. Approvals live only in the daemon's memory, so the dialogs come back after the daemon restarts or you log in again.
 
@@ -286,7 +291,7 @@ Everyone who clones the project resolves the same references against their own p
 - `${op-env:...}`: everyone needs access to the same 1Password Environment.
 - `${keyring:<account>}`: each person runs `keyhole secret set <account>` once, with the account name the file uses. List those names in the project's own setup notes.
 
-`apply` does not resolve references, so it still reports `✓` for a server whose secret is missing. The server fails when the harness first connects, with an error naming the reference; the other servers still work. Check each reference beforehand with `keyhole secret test '<ref>'`.
+`apply` does not resolve references: it reports an error only for a reference whose provider is not enabled, and still reports `✓` for a server whose secret is missing. The server fails when the harness first connects, with an error naming the reference; the other servers still work. Check each reference beforehand with `keyhole secret test '<ref>'`.
 
 ## Usage
 
