@@ -28,6 +28,17 @@ func TestForeignEntryMessage(t *testing.T) {
 	}
 }
 
+func TestForeignReservedEntryMessage(t *testing.T) {
+	err := harness.ForeignEntry("keyhole", "/p/.mcp.json")
+	if !errors.Is(err, harness.ErrForeignEntry) {
+		t.Fatal("errors.Is failed")
+	}
+	want := `"keyhole" exists in /p/.mcp.json and is not managed by keyhole; keyhole writes its built-in server under that name: remove that entry, or rerun with --force to replace it`
+	if err.Error() != want {
+		t.Fatalf("got %q", err.Error())
+	}
+}
+
 func TestValidName(t *testing.T) {
 	for _, n := range []string{"a", "gh_1-x"} {
 		if !harness.ValidName(n) {

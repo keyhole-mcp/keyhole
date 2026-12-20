@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sort"
 	"sync"
+
+	"github.com/mahe-fi/keyhole/internal/spec"
 )
 
 // Entry is one endpoint to emit.
@@ -43,6 +45,9 @@ var ErrForeignEntry = errors.New("entry not managed by keyhole")
 type foreignError struct{ name, path string }
 
 func (e *foreignError) Error() string {
+	if e.name == spec.ReservedName {
+		return fmt.Sprintf("%q exists in %s and is not managed by keyhole; keyhole writes its built-in server under that name: remove that entry, or rerun with --force to replace it", e.name, e.path)
+	}
 	return fmt.Sprintf("%q exists in %s and is not managed by keyhole; use --force", e.name, e.path)
 }
 
