@@ -17,6 +17,7 @@ flowchart LR
     RES[secret resolver<br/>TTL cache]
     DP[data plane<br/>127.0.0.1:7317]
     EP[proxy endpoints<br/>one per profile+server]
+    BI[built-in keyhole server<br/>one per profile]
     MGR[backend manager]
     ST[(profiles.json)]
   end
@@ -33,6 +34,7 @@ flowchart LR
   H -->|reads| HF
   H -->|Streamable HTTP + bearer token| DP
   DP --> EP --> MGR
+  DP --> BI
   MGR --> GATE
   MGR --> RES --> PM
   MGR --> B
@@ -47,7 +49,7 @@ sequenceDiagram
   participant G as approval gate
   participant U as user (dialog)
   participant S as profile store
-  C->>C: read keyhole.json, validate
+  C->>C: read keyhole.json (none: no servers), validate
   C->>D: PUT /v1/profiles/{id} (project dir, spec)
   D->>D: validate (400), canonicalize project dir (409 if the id belongs to another dir), diff against stored spec
   loop each local server and each server with references
@@ -66,7 +68,7 @@ sequenceDiagram
   end
   D->>S: store unresolved spec and token (token kept on re-apply)
   D->>D: swap in endpoints of added and changed servers, close the old endpoints and stop the backends of removed and changed ones
-  D-->>C: per server status, URL, Authorization header, previously managed names
+  D-->>C: per server status, URL, Authorization header (the built-in keyhole server included), previously managed names
   C->>C: make git ignore the harness file, then merge entries into it
   C->>D: PUT /v1/profiles/{id}/managed (emitted names)
 ```
@@ -94,7 +96,7 @@ flowchart TD
   CON --> UP[forward to upstream session]
 ```
 
-Both handler kinds serve the same per-endpoint MCP server. `Acquire` runs for every forwarded request; sessions are never cached across requests, so a crashed or idle-stopped backend reconnects transparently. Tools, prompts, resources and templates are mirrored from the backend and re-synced when it reports a list change.
+Both handler kinds serve the same per-endpoint MCP server. For the server name `keyhole` the endpoint is the profile's [built-in server](#built-in-server), which answers itself: no `Acquire`, gate, secret or backend. `Acquire` runs for every forwarded request; sessions are never cached across requests, so a crashed or idle-stopped backend reconnects transparently. Tools, prompts, resources and templates are mirrored from the backend and re-synced when it reports a list change.
 
 ## Elicitation flow
 
@@ -283,13 +285,20 @@ A gate denial fails `Acquire` before the backend is touched, so it never backs o
 
 ### Data plane
 
-`internal/dataplane`: `NewHandler` serves `/p/{profile}/{server}/mcp` for each proxy `Endpoint` found through a `Registry` (`Lookup`, `Touch`).
+`internal/dataplane`: `NewHandler` serves `/p/{profile}/{server}/mcp` for each `Endpoint` (anything with `Server() *mcp.Server`: a proxy endpoint or the built-in server) found through a `Registry` (`Lookup`, `Touch`).
 
 - `Listen` binds the listen address. Config validation and `Listen` reject anything but `localhost` or a loopback IP; an address in use is reported with a hint. `ServeListener`/`Serve` serve until context cancel.
 - Request checks and routing follow the [Request flow](#request-flow). Accepted Host values: the listen address, `localhost:<port>` or `127.0.0.1:<port>`. Accepted Origin: absent, `http://localhost:<port>` or `http://127.0.0.1:<port>`. The bearer token is compared in constant time against the profile's token.
 - Handlers are cached per endpoint, replaced when the registry returns a new endpoint, and evicted when the endpoint is gone.
 - Stateful sessions close after 10 minutes idle; cancelling a stateless request cancels the upstream call.
 - Every authenticated request touches the profile.
+
+### Built-in server
+
+`internal/builtin`: `New(profileID, State)` builds the MCP server that the daemon serves as `keyhole` for every live profile, the name `spec.ReservedName`. `State` is the read-only view it gets of the daemon: the enabled schemes, the profile's stored spec and the daemon's command lookup (`exec.LookPath`, so the daemon's PATH). It never gets the token, a secret value or another profile. It starts no process and resolves no secret, so it never touches the approval gate.
+
+- `bootstrap` (no arguments): Markdown from the embedded `bootstrap.md` template, with the `keyhole.json` format, the reference schemes marked enabled or not (with their `[providers.<table>]`), how the user stores a value, examples, the server names in the stored spec, and the workflow. Structured content: schemes and server names. A test runs every JSON example through `spec.Parse` and `Validate`.
+- `validate` (`spec`: the `keyhole.json` text, at most 1 MiB): `spec.Parse` and `Validate` as `apply` runs them (`errors`, `ok`); then per server a missing provider (`MissingProvider`, the same message `apply` reports) and a command not found on the daemon's PATH (bare names and absolute paths; relative paths depend on `cwd` at start and are not checked) (`problems`); then `profile.Diff` against the stored spec (`added`, `changed`, `removed`) and the added or changed servers that need approval (`approvals`). It reads no files, changes no state and never checks whether a reference exists.
 
 ### Profiles and control
 
@@ -345,7 +354,8 @@ The 1Password service-account token is read from the keyring each time a 1Passwo
 Apply follows the [Apply flow](#apply-flow). Details the diagram leaves out:
 
 - The canonical project dir (symlinks resolved) is stored, used for backends and shown in the dialog. Apply answers 400 on an invalid spec and 409 when the stored profile of that id belongs to another project dir.
-- A server with a reference whose scheme has no enabled provider gets status `error` without a dialog: `server <name> uses <ref> but no provider for scheme "<scheme>" is enabled; enable [providers.<table>] in the daemon config`, where `config.ProviderTable` maps `op` and `op-env` to `onepassword` and `keyring` to `keyring`.
+- A server with a reference whose scheme has no enabled provider gets status `error` without a dialog: `server <name> uses <ref> but no provider for scheme "<scheme>" is enabled; enable [providers.<table>] in the daemon config` (`builtin.MissingProvider`), where `config.ProviderTable` maps `op` and `op-env` to `onepassword` and `keyring` to `keyring`.
+- `keyhole` is reserved (`spec.Validate` rejects it). Every applied profile, an empty spec included, gets the built-in server with status `ready`, its URL and header, and the client emits it like any server. Every stored profile gets it at start too. A stored spec from before the reservation with a user server named `keyhole` loses that name to the built-in server: the user's server is not served, the daemon logs a warning, and the next apply fails until it is renamed.
 - Remote servers without references skip the gate. Server status is `ready`, `denied` (also when auto-denied), or `error` with the message.
 - Every server gets `http://<listen>/p/<id>/<name>/mcp` and `Authorization: Bearer <token>`, a denied one too.
 
@@ -406,6 +416,7 @@ flowchart TB
 - Secrets are resolved only for user-approved specs, via the GUI gate. The gate covers every local server, with or without references, so a process that reaches the control socket cannot make the daemon spawn a command without a dialog. With `approval.headless = "cli"` it can approve pending requests itself.
 - The harness file holds no secrets.
 - With 1Password desktop auth, other processes cannot read the vault without 1Password's per-app authorization.
+- The endpoint token also opens the profile's built-in `keyhole` server, which shows this profile's server names, reference strings and the diff of a draft spec against the stored one: nothing secret, and nothing of other profiles.
 - The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other users and keeps one project's harness from calling another project's endpoint by accident. It does not stop a process of the same user, which can read every token from the state file (see the table below). The data plane binds loopback only and checks Host and Origin against DNS rebinding.
 
 A determined same-UID, unsandboxed attacker can defeat any user-space daemon. In particular:

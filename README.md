@@ -71,6 +71,8 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
 
 Run `keyhole apply` again whenever `keyhole.json` changes. Approvals live only in the daemon's memory, so the dialogs come back after the daemon restarts or you log in again.
 
+**Or let the agent write `keyhole.json`.** In a project without one, run `keyhole apply` anyway: it writes the harness file with only the [built-in `keyhole` server](#built-in-keyhole-server). Then ask the agent to set up keyhole for the servers you want. It writes references only, checks the file with the built-in server, and asks you to store secrets, run `keyhole apply` and approve.
+
 ## What keyhole guarantees
 
 **Always, even if the agent is not sandboxed:**
@@ -284,7 +286,7 @@ References:
 
 References are allowed in `env`, `args`, `url` and `headers`. A reference that cannot be resolved marks that server failed with an error naming the reference. Resolved values are never scanned for further references. Put secrets in `env`, not `args`: resolved arguments are part of the process command line, which every local user can read through `/proc/<pid>/cmdline` and `ps` (on Linux unless `/proc` is mounted with `hidepid`), sandbox or not.
 
-Server names match `^[A-Za-z0-9_-]{1,64}$`. Children get a minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and the names in `env.inherit`), then `envFrom`, then `env`; the daemon's environment is never passed wholesale.
+Server names match `^[A-Za-z0-9_-]{1,64}$`; `keyhole` is reserved for the [built-in server](#built-in-keyhole-server). Children get a minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and the names in `env.inherit`), then `envFrom`, then `env`; the daemon's environment is never passed wholesale.
 
 ### Sharing keyhole.json with a team
 
@@ -316,7 +318,7 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 
 | Command | What it does |
 | --- | --- |
-| `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness file and writes it. Run it whenever `keyhole.json` changes; it is idempotent. |
+| `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness file and writes it, with the built-in `keyhole` server next to yours. Without `keyhole.json` the project has only the built-in server (an `--in` file that does not exist is an error). Run it whenever `keyhole.json` changes; it is idempotent. |
 | `remove` | Drops the project's profile and removes its entries from the harness file (pass the same `--out` as `apply`). |
 | `status` | Shows profiles, running servers, providers and pending approvals. `--flush-secrets` clears cached secrets and a remembered 1Password denial. |
 | `prune` | Removes profiles (not files) whose project directory is gone or that were unused for `prune_after`. The daemon also prunes at start and hourly. |
@@ -352,6 +354,15 @@ keyhole apply --harness codex
 This writes `.codex/config.toml` (`[mcp_servers.<name>]` with `url`, `http_headers` and `startup_timeout_sec = 90`) and gitignores it. Codex reads project config only in trusted projects; `apply` prints a reminder. keyhole rewrites the file as TOML, so comments and key order in it are not preserved.
 
 Generated harness files are ignored by git (and `apply` warns when git tracks one). They contain only localhost URLs and the endpoint token. Only `keyhole.json` is committed.
+
+### Built-in keyhole server
+
+Every project also gets a server named `keyhole`, served by the daemon itself, which gives the agent two read-only tools:
+
+- `bootstrap`: how to write `keyhole.json` (format, reference syntax, which providers this daemon has enabled, examples), the servers the project already has, and the workflow.
+- `validate`: checks a `keyhole.json` the agent wrote before you run `keyhole apply`. It reports what `apply` would reject, references whose provider is not enabled, commands not on the daemon's `PATH`, and which servers `apply` would add, change or remove and show an approval dialog for.
+
+It starts no process and resolves no secret, so it needs no approval. It never checks whether a secret exists, changes nothing, and sees only this project: its server names and the reference strings in its `keyhole.json`, never a value.
 
 ### direnv and setup scripts
 
