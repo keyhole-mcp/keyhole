@@ -190,6 +190,16 @@ func TestStatusRequestErrorNotOnPath(t *testing.T) {
 	}
 }
 
+func TestStatusRequestErrorBareCommand(t *testing.T) {
+	f := ServerFacts{RequestErr: `server "s": exec: "npx": executable file not found in $PATH`}
+	s := one(t, statusFake(spec.Server{Command: "npx"}, f), "failing", "")
+	for _, w := range []string{"daemon's PATH", "keyhole service install", "terminal"} {
+		if !strings.Contains(s.Next, w) {
+			t.Errorf("next %q does not mention %q", s.Next, w)
+		}
+	}
+}
+
 func TestStatusOtherGateError(t *testing.T) {
 	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, LastError: "approver panicked"}}
 	s := one(t, statusFake(local, f), "needs approval", "")
