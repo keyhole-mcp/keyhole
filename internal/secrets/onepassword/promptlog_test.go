@@ -156,7 +156,7 @@ func TestFactoryProvidersLogTheirScheme(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l := sharedLazy(cfg.Providers.OnePassword)
+		l := sharedLazy(cfg.Providers.OnePassword, 0)
 		h := &captureHandler{}
 		l.mu.Lock()
 		l.log = slog.New(h)

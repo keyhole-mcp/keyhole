@@ -190,38 +190,49 @@ Still exposed: root, backend environments (sandbox tier), swap (use encrypted sw
 
 - **Client.** Created lazily and shared by both schemes. Desktop-app auth needs a CGO build. The resolver cache (`timeouts.secret_cache`) answers repeat lookups without contacting 1Password.
 - **Authorization.** 1Password authorizes the daemon process per account. The authorization lapses after 10 minutes of inactivity or when 1Password locks, and a restarted daemon is a new process.
-- **Prompt log line.** Each desktop-auth client creation logs one info line, `asking 1Password to authorize keyhole`, with the reference scheme (`op` or `op-env`) and no reference or value.
-  - A creation normally makes 1Password prompt; one within 1Password's authorization window (for example the retry after a transient error) may not. A cached client, the denial cooldown and service-account auth log nothing.
+- **One call at a time, with a deadline.** The SDK's desktop calls ignore their context and block in cgo while 1Password's prompt is open, and any desktop call may prompt: the SDK authorizes again inside a call once the authorization has lapsed. So with desktop auth the provider makes one 1Password call at a time, daemon-wide (client creation included, both schemes, every profile).
+  - A caller waits, for the running call and for its own, at most until its deadline: the earlier of its context's end and `timeouts.approval` after it started waiting. At the deadline it returns its context error, or "1Password did not answer within <time>; if it shows a prompt, answer it".
+  - The call runs on in the background and keeps the gate. Until it returns, every other 1Password call, including callers already waiting, fails at once with "1Password is waiting for an answer to an earlier prompt; approve it in 1Password", so a stuck prompt never causes a second one.
+  - A late result counts: a client created late is cached, and a late denial starts the cooldown. A late call's value is discarded; the provider's callbacks return their results instead of writing to the caller's variables.
+  - Service-account calls never prompt and honour their context: they run concurrently with the deadline as their context's, and only their client creation is serialized.
+- **Prompt log line.** Each desktop-auth client creation, and each call on a client unused for 9.5 minutes (1Password's authorization lapses after 10 idle minutes), logs one info line, `asking 1Password to authorize keyhole`, with the reference scheme (`op` or `op-env`) and no reference or value.
+  - Either normally makes 1Password prompt; a creation within 1Password's authorization window (for example the retry after a transient error) may not. A recently used client, the denial cooldown and service-account auth log nothing. After a lock, the next call shows 1Password's unlock prompt without a line, then fails; the retry's creation logs the line.
   - On Linux 1Password cannot read the non-dumpable daemon's `/proc/<pid>/exe`, so its prompt shows "Unknown Application" for the service and the terminal app when the daemon runs from a terminal (ADR 0012). The log line lets the user match the prompt to keyhole.
   - The daemon sets `onepassword.PromptHint` to `HardenedPromptHint(runtime.GOOS)`, so on Linux the line also carries a `hint` attribute saying so; the unhardened CLI (`keyhole secret test`) sets no hint.
-- **Failed creation.** Not cached, except a creation the user denied at the desktop app's authorization prompt. That denial is remembered for 60 s on the one shared client:
-  - It applies only with `auth = "desktop"`, only while the caller's context is live, and never to an error wrapping `context.Canceled` or `context.DeadlineExceeded`. Denials are recognised as described under Retry.
+- **Denial cooldown.** A failed creation is not cached, except when the user denied the desktop app's authorization prompt, in a creation or in a call that re-authorized (a call's error counts only when it is about authorization, so an item's "access denied" does not). That denial drops the client and is remembered for 60 s on the one shared client:
+  - It applies only with `auth = "desktop"`, never to an error wrapping `context.Canceled` or `context.DeadlineExceeded`, and also when the answer arrives after the caller gave up. Denials are recognised as described under Retry.
   - During the cooldown, every 1Password lookup (`op` and `op-env`, every profile) that the resolver cache does not answer returns the denial at once ("1Password authorization was denied; keyhole asks again after <time>") without creating a client, so requests do not prompt again.
-  - A caller whose context ended while it waited (for example behind an open prompt) returns its context error without creating a client.
+  - A caller whose deadline ended before its turn, or as the gate freed, returns without making a call.
   - `Resolver.Flush` (`keyhole status --flush-secrets`) forgets the denial through the `secrets.Flusher` interface.
-- **Retry.** A call that fails with anything other than a permanent error drops the client if it is still the cached one (generation compare, so concurrent failures recreate it once) and is retried once with a new client; the retry's error is returned.
-  - Permanent errors: a reference, item, field or Environment that is missing, ambiguous or invalid; a rate limit; a cancelled caller; the user denying 1Password's authorization prompt (a socket or file "permission denied" is not a denial).
+- **Retry.** A call that fails with anything other than a permanent error drops the client if it is still the cached one (generation compare, so concurrent service-account failures recreate it once) and is retried once with a new client, unless the caller's deadline has ended; the retry's error is returned.
+  - Permanent errors: a reference, item, field or Environment that is missing, ambiguous or invalid (an "invalid" error counts only when it names a reference, secret, item, vault, field, section, Environment or variable); a rate limit; a cancelled caller; the user denying 1Password's authorization prompt (a socket or file "permission denied" is not a denial).
   - Errors are recognised from the SDK's typed errors and the core's message text; unrecognised errors count as connection errors.
-  - A stopped, locked or restarted 1Password app therefore fails only the servers resolving 1Password references, and a later connection recovers without a daemon restart.
+  - A stopped, locked or restarted 1Password app therefore fails only the servers resolving 1Password references, and a later connection recovers without a daemon restart. A client that a lock invalidated fails with a short "invalid" error naming none of those things, so it is replaced.
 - **Errors.** The Resolver's wrapper names the reference, so the provider's own errors (both schemes) do not repeat it.
 
 How a 1Password lookup proceeds:
 
 ```mermaid
 flowchart TD
-  L[1Password lookup<br/>not answered by the resolver cache] --> CC{cached client?}
-  CC -- yes --> CALL[SDK call]
+  L[1Password lookup<br/>not answered by the resolver cache] --> SA{desktop auth?}
+  SA -- no --> CC
+  SA -- yes --> ST{earlier call abandoned<br/>and still running?}
+  ST -- yes --> WE[fail at once:<br/>waiting for an answer to an earlier prompt]
+  ST -- no --> GATE[wait for the one-call gate<br/>until the deadline] --> CC{cached client?}
+  GATE -. deadline passes .-> GE[return context error or no answer,<br/>no call made]
+  CC -- yes --> CALL[SDK call<br/>desktop, idle 9.5 min: log the prompt line]
   CC -- no --> DN{denial remembered<br/>and under 60 s old?}
   DN -- yes --> ED[fail at once:<br/>authorization was denied; asks again after time]
-  DN -- no --> CX{caller's context ended,<br/>e.g. while waiting behind an open prompt?}
-  CX -- yes --> CTX[return context error,<br/>no client, no log line]
-  CX -- no --> NEW[create client<br/>service account: read token from the keyring<br/>desktop auth: log 'asking 1Password to authorize keyhole']
+  DN -- no --> NEW[create client<br/>service account: read token from the keyring<br/>desktop auth: log 'asking 1Password to authorize keyhole']
   NEW -- user denied the prompt --> REM[remember denial for 60 s] --> ED
   NEW -- other error --> FAIL[return error,<br/>no client cached]
   NEW -- ok --> CALL
   CALL -- ok --> OK[value]
+  CALL -- user denied an authorization prompt --> REM
   CALL -- permanent error --> PERM[return error,<br/>client stays cached]
   CALL -- other error --> DROP[drop the client if still cached<br/>generation compare] --> RETRY[retry once with a new client] --> RES[return the retry's result]
+  NEW -. deadline passes .-> AB[caller returns: context error or no answer;<br/>the call runs on and holds the gate,<br/>its late client or denial still counts]
+  CALL -. deadline passes .-> AB
 ```
 
 ### Approval
