@@ -53,7 +53,7 @@ internal/harness/   harness emitter interface, registry, gitignore helper
 internal/harness/claudecode/  Claude Code .mcp.json emitter
 internal/harness/codex/  Codex .codex/config.toml emitter
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
-internal/testutil/  shared test helpers (BuildTestServer, ShortTempDir)
+internal/testutil/  shared test helpers (BuildTestServer, Main, ShortTempDir)
 test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server
 documentation/      architecture.md and adr/
 vendor/             vendored Go dependencies (generated, never hand-edited)
@@ -92,6 +92,7 @@ Update this section whenever a package or directory is added or removed.
   - The runner is headless, and its keyring is unlocked (on Linux, once the setup above has passed): a step that would show a prompt blocks until its timeout instead, or on Linux may fail at once as dismissed. Read either as "would prompt", not as a failure, record which one happened, and put the step under `continue-on-error: true` so later steps still run.
   - Record the run URL, the runner's OS version and the results in the pull request. The branch is never merged or opened as a pull request. Once the results are recorded, remove its worktree and local branch (`git worktree remove`, `git branch -D`); the pull request entry is the record, since run logs expire. Ask the operator to delete the remote branch (agents do not delete remote branches).
 - Manual check, Linux, before each release that touches `internal/harden` or `internal/secrets/onepassword` (ADR 0012): `keyhole secret test` resolves in the unhardened CLI, so it does not cover this. With the 1Password desktop app unlocked and `[providers.onepassword] auth = "desktop"`, run the hardened daemon twice: once from a terminal (`make build && bin/keyhole daemon`) and once as the installed service (`keyhole service install`). Each time confirm it is hardened (`cat /proc/$(pgrep -f 'keyhole daemon')/environ` fails with permission denied), then `keyhole apply` a project whose server uses an `op://` reference and make one request to it. Pass: the daemon is hardened as above; 1Password's authorization prompt appears at the same moment as the daemon's info line `asking 1Password to authorize keyhole` with `"scheme":"op"` (and a `"hint"`); the prompt names "Unknown Application", the terminal app (for example Konsole) or keyhole, and you record which; and after approving it the server starts with the resolved value. Also deny the prompt once: further requests within 60 s fail with "1Password authorization was denied; keyhole asks again after <time>" without a new prompt, the daemon log has one `backend start failed` warning, and `keyhole status --flush-secrets` makes the next request prompt again. Record the result (date, 1Password version, the name the prompt showed from the terminal and as the service) in the pull request.
+- A package whose tests call `testutil.BuildTestServer` has `func TestMain(m *testing.M) { os.Exit(testutil.Main(m)) }`, which removes the build afterwards; without it every test run, including each pre-commit hook run, leaves a copy in the temp directory.
 - OS-specific code uses `//go:build linux` / `//go:build darwin`; other platforms get stubs returning `errors.ErrUnsupported`.
 
 ## Secret-handling rules

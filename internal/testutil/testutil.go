@@ -45,6 +45,24 @@ func BuildTestServer(t testing.TB) string {
 	return buildPath
 }
 
+// RemoveTestServer deletes the directory BuildTestServer built into. Call it
+// once the package's tests are done, through Main; the build is not redone
+// afterwards.
+func RemoveTestServer() {
+	if buildPath != "" {
+		_ = os.RemoveAll(filepath.Dir(buildPath))
+	}
+}
+
+// Main runs the package's tests and then removes the test server build, so
+// test runs do not leave a copy in the temp directory each time. Use it as
+// func TestMain(m *testing.M) { os.Exit(testutil.Main(m)) }.
+func Main(m *testing.M) int {
+	code := m.Run()
+	RemoveTestServer()
+	return code
+}
+
 type buildError struct {
 	err error
 	out string
