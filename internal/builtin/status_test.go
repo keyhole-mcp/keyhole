@@ -158,3 +158,32 @@ func TestStatusDaemonFacts(t *testing.T) {
 		t.Errorf("text lacks the apply reminder:\n%s", txt)
 	}
 }
+
+func TestStatusNoGUIHeadlessDeny(t *testing.T) {
+	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, NoGUI: true, LastError: "no GUI available for approval"}}
+	s := one(t, statusFake(local, f), "needs approval", `approval.headless = "cli"`)
+	if !strings.Contains(s.Next, "DISPLAY") || strings.Contains(s.Next, "the next call shows the user an approval dialog") || s.Message != f.Gate.LastError {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestStatusDialogTimedOut(t *testing.T) {
+	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, TimedOut: true, LastError: "approval timed out after 1m0s"}}
+	one(t, statusFake(local, f), "needs approval", "nobody answered")
+}
+
+func TestStatusAutoDeniedCountsVariants(t *testing.T) {
+	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{PairDenials: 3, MaxDenials: 3, AutoDenied: true}}
+	s := one(t, statusFake(local, f), "auto-denied", "keyhole approvals revoke s")
+	if !strings.Contains(s.Message, "3 of 3") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestStatusRequestErrorNotOnPath(t *testing.T) {
+	f := ServerFacts{RequestErr: `server "s": open /opt/x: permission denied`}
+	s := one(t, statusFake(spec.Server{Command: "/opt/x"}, f), "failing", "")
+	if strings.Contains(s.Next, "PATH") {
+		t.Fatalf("next blames PATH for an absolute command: %q", s.Next)
+	}
+}

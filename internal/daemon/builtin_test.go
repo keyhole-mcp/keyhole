@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/control"
 	"github.com/mahe-fi/keyhole/internal/profile"
 	"github.com/mahe-fi/keyhole/internal/spec"
@@ -395,5 +396,23 @@ func TestBuiltinStatusOnlyOwnProfile(t *testing.T) {
 	out, txt := builtinStatus(t, a.Servers["keyhole"])
 	if len(out.Servers) != 1 || out.Servers[0].Name != "srv" || strings.Contains(txt, "other-srv") || strings.Contains(txt, other) {
 		t.Fatalf("%+v\n%s", out, txt)
+	}
+}
+
+// Without a GUI and with approval.headless = "deny", every call fails at the
+// gate; status must say why instead of promising a dialog.
+func TestBuiltinStatusNoGUI(t *testing.T) {
+	e := newEnv(t)
+	e.realApprover = true
+	e.gui = &approval.Fake{Err: approval.ErrNoGUI}
+	e.start()
+	r := e.apply(secretSpec(e))
+	if st := r.Servers["srv"]; st.Status == control.StatusReady {
+		t.Fatalf("apply without a GUI: %+v", st)
+	}
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	s := out.Servers[0]
+	if s.State != "needs approval" || !strings.Contains(s.Message, "no GUI") || !strings.Contains(s.Next, "DISPLAY") {
+		t.Fatalf("%+v", s)
 	}
 }

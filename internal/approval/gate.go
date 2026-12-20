@@ -54,12 +54,14 @@ type Gate struct {
 	denials     map[key]int
 	pairDenials map[pair]int
 	inflight    map[key]*flight
+	lastErr     map[key]error // last outcome that was neither an answer nor a limit (no GUI, timeout)
 }
 
 func NewGate(a Approver, cfg config.ApprovalConfig, timeout time.Duration) *Gate {
 	return &Gate{
 		approver: a, max: cfg.MaxDenials, timeout: timeout, dialog: make(chan struct{}, 1),
 		approved: map[key]Entry{}, denials: map[key]int{}, pairDenials: map[pair]int{}, inflight: map[key]*flight{},
+		lastErr: map[key]error{},
 	}
 }
 
@@ -112,10 +114,14 @@ func (g *Gate) run(k key, p pair, f *flight, r Request) {
 		switch {
 		case err == nil:
 			delete(g.denials, k)
+			delete(g.lastErr, k)
 			g.approved[k] = Entry{r.Profile, r.Server, r.SpecHash, r.ExecSHA256, time.Now()}
 		case errors.Is(err, ErrDenied):
+			delete(g.lastErr, k)
 			g.denials[k]++
 			g.pairDenials[p]++
+		case !errors.Is(err, ErrAutoDenied):
+			g.lastErr[k] = err
 		}
 		delete(g.inflight, k)
 		f.err = err
@@ -152,11 +158,17 @@ func (g *Gate) ask(k key, p pair, r Request) error {
 // GateState is what the gate knows about one request (profile, server, spec
 // hash and executable hash).
 type GateState struct {
-	Approved   bool // remembered approval
-	InFlight   bool // a dialog or CLI-queue entry is waiting for an answer
-	AutoDenied bool // denied too often: Check fails without asking
-	Denials    int  // denials of this exact request
-	MaxDenials int  // approval.max_denials; 0 means no limit
+	Approved    bool // remembered approval
+	InFlight    bool // a dialog or CLI-queue entry is waiting for an answer
+	AutoDenied  bool // not approved and denied too often: Check fails without asking
+	Denials     int  // denials of this exact request
+	PairDenials int  // denials of any variant of this profile and server
+	MaxDenials  int  // approval.max_denials; 0 means no limit
+
+	// The last attempt to ask ended without an answer; cleared by an answer.
+	LastError string // its message
+	NoGUI     bool   // no dialog could be shown (ErrNoGUI)
+	TimedOut  bool   // nobody answered within the approval timeout
 }
 
 // State reports the gate's state for r without asking or changing anything.
@@ -167,10 +179,16 @@ func (g *Gate) State(r Request) GateState {
 	defer g.mu.Unlock()
 	_, approved := g.approved[k]
 	_, inflight := g.inflight[k]
-	return GateState{
-		Approved: approved, InFlight: inflight, Denials: g.denials[k], MaxDenials: g.max,
-		AutoDenied: g.max > 0 && (g.denials[k] >= g.max || g.pairDenials[p] >= g.max),
+	st := GateState{
+		Approved: approved, InFlight: inflight, Denials: g.denials[k], PairDenials: g.pairDenials[p], MaxDenials: g.max,
+		AutoDenied: !approved && g.max > 0 && (g.denials[k] >= g.max || g.pairDenials[p] >= g.max),
 	}
+	if err := g.lastErr[k]; err != nil {
+		st.LastError = err.Error()
+		st.NoGUI = errors.Is(err, ErrNoGUI)
+		st.TimedOut = errors.Is(err, context.DeadlineExceeded)
+	}
+	return st
 }
 
 // List returns remembered approvals, ordered by profile, server, time.
@@ -209,6 +227,11 @@ func (g *Gate) Revoke(profile, server string) {
 		}
 	}
 	delete(g.pairDenials, pair{profile, server})
+	for k := range g.lastErr {
+		if k.profile == profile && k.server == server {
+			delete(g.lastErr, k)
+		}
+	}
 }
 
 // Pending lists requests waiting for a CLI decision; empty for other approvers.

@@ -141,16 +141,19 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string) (sta
 		ref, _ := missingRef(sv, have)
 		return StateNoProvider, MissingProvider(name, sv, have),
 			fmt.Sprintf("the user enables [providers.%s] in the keyhole daemon config and restarts the daemon", config.ProviderTable(ref.Scheme))
-	case f.RequestErr != "":
+	case f.RequestErr != "" && !strings.ContainsRune(sv.Command, '/'):
 		return StateFailing, f.RequestErr,
 			"the daemon cannot start this command; a bare command name is looked up on the daemon's PATH, which can differ from your shell's: use an absolute command in keyhole.json, or the user reinstalls the keyhole service from a shell whose PATH has it"
+	case f.RequestErr != "":
+		return StateFailing, f.RequestErr,
+			"the daemon cannot use this command: check that the path in keyhole.json exists and is an executable file the user can read"
 	case g.InFlight && f.PendingID != "":
 		return StateWaiting, "an approval request is waiting in the CLI queue",
 			fmt.Sprintf("ask the user to run keyhole approve %s (or keyhole deny %s) in a terminal", f.PendingID, f.PendingID)
 	case g.InFlight:
 		return StateWaiting, "an approval dialog is open", "ask the user to answer the approval dialog"
 	case g.AutoDenied:
-		return StateAutoDenied, fmt.Sprintf("denied %d of %d times; keyhole no longer asks", g.Denials, g.MaxDenials),
+		return StateAutoDenied, fmt.Sprintf("denied %d of %d times; keyhole no longer asks", max(g.Denials, g.PairDenials), g.MaxDenials),
 			fmt.Sprintf("if the user wants this server, they run keyhole approvals revoke %s in the project, which clears the denials; the next call then asks again", name)
 	case g.Denials > 0 && !g.Approved:
 		return StateDenied, fmt.Sprintf("the user denied it %d of %d times for the current spec", g.Denials, g.MaxDenials),
@@ -161,6 +164,12 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string) (sta
 			next += fmt.Sprintf("; the next call waits up to %s before starting it", ceilSecond(f.Backend.Backoff))
 		}
 		return StateFailing, f.Backend.Failure.Message, next
+	case f.NeedsApproval && !g.Approved && g.NoGUI:
+		return StateNeedsApproval, g.LastError,
+			`no approval dialog can be shown, so every call is denied; the user imports the display into the service (systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY), installs zenity or kdialog, or sets approval.headless = "cli" in the keyhole config and restarts the daemon`
+	case f.NeedsApproval && !g.Approved && g.TimedOut:
+		return StateNeedsApproval, g.LastError,
+			"nobody answered the last approval dialog in time; the next call shows it again, so tell the user to watch for it"
 	case f.NeedsApproval && !g.Approved:
 		return StateNeedsApproval, "not approved since the daemon started",
 			"the next call shows the user an approval dialog; tell the user to expect it"
