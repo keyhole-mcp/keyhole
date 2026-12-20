@@ -1,0 +1,67 @@
+// Package builtin is keyhole's built-in MCP server, served by the daemon as
+// the server "keyhole" of every profile. Its tools are read-only and scoped
+// to the calling profile: it starts no process, resolves no secret and never
+// sees the endpoint token.
+package builtin
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/mahe-fi/keyhole/internal/version"
+)
+
+// State is the daemon state the built-in server may read. It must never
+// expose tokens, secret values or other profiles' data.
+type State interface {
+	// Schemes lists the enabled reference schemes.
+	Schemes() []string
+	// StoredSpec returns the spec last applied for the profile.
+	StoredSpec(profileID string) (spec.File, bool)
+	// LookPath finds a command the way the daemon starts it (its own PATH).
+	LookPath(file string) (string, error)
+}
+
+// Server is the built-in MCP server of one profile.
+type Server struct {
+	profile string
+	st      State
+	srv     *mcp.Server
+}
+
+// New builds the built-in server of profileID.
+func New(profileID string, st State) *Server {
+	s := &Server{profile: profileID, st: st,
+		srv: mcp.NewServer(&mcp.Implementation{Name: "keyhole", Version: version.Version}, nil)}
+	mcp.AddTool(s.srv, &mcp.Tool{
+		Name: "validate",
+		Description: "Check a keyhole.json you have written, before the user runs `keyhole apply`: " +
+			"parses and validates it as apply does, checks reference schemes against the enabled providers " +
+			"and commands against the daemon's PATH, and lists which servers apply will add, change or remove " +
+			"and which will show the user an approval dialog. Reads no files and changes nothing.",
+	}, s.validate)
+	return s
+}
+
+// Server returns the MCP server to serve.
+func (s *Server) Server() *mcp.Server { return s.srv }
+
+// MissingProvider describes the first reference of s whose scheme has no
+// enabled provider (have), or returns "".
+func MissingProvider(name string, s spec.Server, have []string) string {
+	for _, ref := range s.Refs() {
+		if slices.Contains(have, ref.Scheme) {
+			continue
+		}
+		msg := fmt.Sprintf("server %s uses %s but no provider for scheme %q is enabled", name, ref, ref.Scheme)
+		if t := config.ProviderTable(ref.Scheme); t != "" {
+			msg += fmt.Sprintf("; enable [providers.%s] in the daemon config", t)
+		}
+		return msg
+	}
+	return ""
+}

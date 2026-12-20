@@ -18,6 +18,7 @@ import (
 
 	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/backend"
+	"github.com/mahe-fi/keyhole/internal/builtin"
 	"github.com/mahe-fi/keyhole/internal/config"
 	"github.com/mahe-fi/keyhole/internal/control"
 	"github.com/mahe-fi/keyhole/internal/dataplane"
@@ -325,7 +326,7 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 		s := req.Spec.MCPServers[name]
 		// A reference no enabled provider can resolve fails at every start:
 		// report it now and do not ask for an approval that cannot help.
-		if msg := d.missingProvider(name, s); msg != "" {
+		if msg := builtin.MissingProvider(name, s, d.resolver.Schemes()); msg != "" {
 			status[name] = control.ServerStatus{Status: control.StatusError, Error: msg}
 			continue
 		}
@@ -397,23 +398,6 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 		resp.Servers[name] = st
 	}
 	return resp, nil
-}
-
-// missingProvider describes the first reference of s whose scheme has no
-// enabled provider, or returns "".
-func (d *daemon) missingProvider(name string, s spec.Server) string {
-	have := d.resolver.Schemes()
-	for _, ref := range s.Refs() {
-		if slices.Contains(have, ref.Scheme) {
-			continue
-		}
-		msg := fmt.Sprintf("server %s uses %s but no provider for scheme %q is enabled", name, ref, ref.Scheme)
-		if t := config.ProviderTable(ref.Scheme); t != "" {
-			msg += fmt.Sprintf("; enable [providers.%s] in the daemon config", t)
-		}
-		return msg
-	}
-	return ""
 }
 
 // Remove implements control.Service.
