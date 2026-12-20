@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
 var (
+	inMain    atomic.Bool // Main is running the tests
 	buildOnce sync.Once
 	buildPath string
 	buildErr  error
@@ -21,6 +23,10 @@ var (
 // returns the path of the resulting executable.
 func BuildTestServer(t testing.TB) string {
 	t.Helper()
+	if !inMain.Load() {
+		t.Fatalf("BuildTestServer needs func TestMain(m *testing.M) { os.Exit(testutil.Main(m)) } in the package, which removes the build afterwards")
+		return ""
+	}
 	buildOnce.Do(func() {
 		root, err := moduleRoot()
 		if err != nil {
@@ -58,6 +64,7 @@ func RemoveTestServer() {
 // test runs do not leave a copy in the temp directory each time. Use it as
 // func TestMain(m *testing.M) { os.Exit(testutil.Main(m)) }.
 func Main(m *testing.M) int {
+	inMain.Store(true)
 	code := m.Run()
 	RemoveTestServer()
 	return code

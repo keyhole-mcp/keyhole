@@ -5,8 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestMain(m *testing.M) { os.Exit(Main(m)) }
 
 // TestRemoveTestServerDeletesBuildDir: the directory BuildTestServer builds
 // into is removed afterwards, so test runs do not fill the temp directory.
@@ -20,4 +23,28 @@ func TestRemoveTestServerDeletesBuildDir(t *testing.T) {
 		t.Fatalf("build directory still exists after RemoveTestServer: %v", err)
 	}
 	RemoveTestServer() // a second call is harmless
+}
+
+// fatalTB records Fatalf instead of stopping the test.
+type fatalTB struct {
+	testing.TB
+	msg string
+}
+
+func (f *fatalTB) Helper() {}
+func (f *fatalTB) Fatalf(format string, args ...any) {
+	f.msg = format
+}
+
+// TestBuildTestServerRequiresMain: a package that builds the test server
+// without testutil.Main in its TestMain fails at once, instead of leaving
+// a build in the temp directory on every run.
+func TestBuildTestServerRequiresMain(t *testing.T) {
+	inMain.Store(false)
+	defer inMain.Store(true)
+	tb := &fatalTB{TB: t}
+	BuildTestServer(tb)
+	if !strings.Contains(tb.msg, "testutil.Main") {
+		t.Fatalf("Fatalf message = %q, want one naming testutil.Main", tb.msg)
+	}
 }
