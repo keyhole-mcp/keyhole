@@ -372,7 +372,7 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 
 `internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
 
-- `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced; unparseable files are left untouched.
+- `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced (for `keyhole`, the built-in server's name, the message says so); unparseable files are left untouched.
 - `WriteFileAtomic`: temp + rename, file 0600, dir 0700, no rewrite when identical.
 - `EnsureGitignored`: appends `/<path>` to the project's `.gitignore`; `ErrTracked` when git tracks the file.
 - `EnsureExcluded`, for a file outside the project:

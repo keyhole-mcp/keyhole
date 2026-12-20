@@ -382,7 +382,9 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 
 	gone := append(slices.Clone(removed), changed...)
-	// The profile lock keeps d.live[id] from changing between here and the swap.
+	// d.live[id] cannot change between here and the swap: the profile lock
+	// keeps out other applies and removes of this profile, and begin() keeps
+	// closeAll from clearing d.live until this apply ends.
 	d.mu.RLock()
 	var bs *builtin.Server
 	if l := d.live[id]; l != nil {
