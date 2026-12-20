@@ -84,8 +84,10 @@ func TestValidateCommandNotFound(t *testing.T) {
 			t.Errorf("problem %d = %+v", i, p)
 		}
 	}
-	if !strings.Contains(out.Problems[0].Message, "daemon's PATH") {
-		t.Errorf("bare-name problem %q does not name the daemon's PATH", out.Problems[0].Message)
+	for _, w := range []string{"daemon's PATH", "keyhole service install", "terminal"} {
+		if !strings.Contains(out.Problems[0].Message, w) {
+			t.Errorf("bare-name problem %q does not mention %q", out.Problems[0].Message, w)
+		}
 	}
 	if slices.Contains(st.looked, "./rel/cmd") {
 		t.Errorf("relative command was looked up: %v", st.looked)
