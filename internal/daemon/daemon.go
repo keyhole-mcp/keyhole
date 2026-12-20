@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -46,8 +47,9 @@ type Overrides struct {
 
 // live is the in-memory serving state of one profile.
 type live struct {
-	token string
-	eps   map[string]*proxy.Endpoint
+	token   string
+	eps     map[string]*proxy.Endpoint
+	builtin *builtin.Server // served as spec.ReservedName
 }
 
 type daemon struct {
@@ -133,7 +135,7 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 	}
 
 	for _, p := range store.List() {
-		d.live[p.ID] = &live{token: p.Token, eps: d.endpoints(p, nil, nil)}
+		d.live[p.ID] = &live{token: p.Token, eps: d.endpoints(p, nil, nil), builtin: d.newBuiltin(p.ID)}
 	}
 	defer d.closeAll()
 	d.prune()
@@ -213,6 +215,9 @@ func (d *daemon) Lookup(profileID, server string) (dataplane.Endpoint, string, b
 	if l == nil {
 		return nil, "", false
 	}
+	if server == spec.ReservedName {
+		return l.builtin, l.token, true
+	}
 	ep, ok := l.eps[server]
 	if !ok || ep == nil {
 		return nil, "", false // never a typed nil inside the interface
@@ -228,6 +233,12 @@ func (d *daemon) Touch(profileID string) { d.store.Touch(profileID, d.now()) }
 func (d *daemon) endpoints(p profile.Profile, keep map[string]*proxy.Endpoint, rebuild []string) map[string]*proxy.Endpoint {
 	eps := make(map[string]*proxy.Endpoint, len(p.Spec.MCPServers))
 	for name, s := range p.Spec.MCPServers {
+		if name == spec.ReservedName {
+			// Stored before the name was reserved: the built-in server takes it.
+			d.log.Warn("profile has a user server named keyhole, which is reserved for the built-in server; it is not served until renamed in keyhole.json",
+				"profile", p.ID)
+			continue
+		}
 		if ep := keep[name]; ep != nil && !slices.Contains(rebuild, name) {
 			eps[name] = ep
 			continue
@@ -370,11 +381,12 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	gone := append(slices.Clone(removed), changed...)
 	d.mu.Lock()
 	var prev map[string]*proxy.Endpoint
+	bs := d.newBuiltin(id)
 	if l := d.live[id]; l != nil {
-		prev = l.eps
+		prev, bs = l.eps, l.builtin
 	}
 	eps := d.endpoints(p, prev, changed)
-	d.live[id] = &live{token: token, eps: eps}
+	d.live[id] = &live{token: token, eps: eps, builtin: bs}
 	d.mu.Unlock()
 	for _, name := range gone {
 		if ep := prev[name]; ep != nil {
@@ -400,8 +412,25 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 		st.Headers = map[string]string{"Authorization": "Bearer " + token}
 		resp.Servers[name] = st
 	}
+	resp.Servers[spec.ReservedName] = control.ServerStatus{Status: control.StatusReady, URL: d.url(id, spec.ReservedName),
+		Headers: map[string]string{"Authorization": "Bearer " + token}}
 	return resp, nil
 }
+
+func (d *daemon) newBuiltin(id string) *builtin.Server { return builtin.New(id, builtinState{d}) }
+
+// builtinState is the read-only view of the daemon that the built-in server
+// gets: no tokens, no secret values, nothing of other profiles.
+type builtinState struct{ d *daemon }
+
+func (b builtinState) Schemes() []string { return b.d.resolver.Schemes() }
+
+func (b builtinState) StoredSpec(id string) (spec.File, bool) {
+	p, ok := b.d.store.Get(id) // Get returns a copy
+	return p.Spec, ok
+}
+
+func (builtinState) LookPath(file string) (string, error) { return exec.LookPath(file) }
 
 // Remove implements control.Service.
 func (d *daemon) Remove(id string) error {
