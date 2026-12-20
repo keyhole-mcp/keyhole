@@ -162,7 +162,7 @@ func TestFactoryProvidersFlushSharedDenial(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l := sharedLazy(cfg.Providers.OnePassword)
+		l := sharedLazy(cfg.Providers.OnePassword, 0)
 		l.mu.Lock()
 		l.denied, l.deniedUntil = errors.New("denied"), time.Now().Add(time.Hour)
 		l.mu.Unlock()
@@ -192,8 +192,10 @@ func (c *endingCtx) end(err error) { c.mu.Lock(); c.err = err; c.mu.Unlock() }
 func (c *endingCtx) Err() error    { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
 
 // TestCreationErrorsNotCachedAsDenial: only the user's answer to the desktop
-// app's prompt is remembered. A cancelled or timed-out caller, or a
-// service-account error (there is no prompt to deny), is not.
+// app's prompt is remembered. A creation that failed because its context
+// ended, or a service-account error (there is no prompt to deny), is not.
+// A denial answered after the caller gave up is remembered
+// (TestLateDenialStartsCooldown).
 func TestCreationErrorsNotCachedAsDenial(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -201,8 +203,6 @@ func TestCreationErrorsNotCachedAsDenial(t *testing.T) {
 		end  error // when set, the request ends with this error while the prompt is open
 		err  error
 	}{
-		{"ctx cancelled", "desktop", context.Canceled, errors.New(sdkDenial)},
-		{"ctx deadline", "desktop", context.DeadlineExceeded, errors.New(sdkDenial)},
 		{"wraps Canceled", "desktop", nil, fmt.Errorf("error initializing client: %w", context.Canceled)},
 		{"wraps DeadlineExceeded", "desktop", nil, fmt.Errorf("error initializing client: request cancelled: %w", context.DeadlineExceeded)},
 		{"service account denied", "service-account", nil, errors.New(sdkDenial)},

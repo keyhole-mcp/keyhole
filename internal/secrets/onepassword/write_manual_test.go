@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,8 +208,24 @@ func errType(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	default:
-		return fmt.Sprintf("%T (message withheld, %d bytes)", err, len(err.Error()))
+		return fmt.Sprintf("%T (message withheld, %d bytes, permanentError %v, userDenial %v, markers %q)",
+			err, len(err.Error()), permanentError(err), userDenial(err), matchedMarkers(err))
 	}
+}
+
+// matchedMarkers lists keyhole's own marker strings that err's message
+// contains, so the spike shows how an error is classified without its text.
+func matchedMarkers(err error) []string {
+	msg := strings.ToLower(err.Error())
+	var out []string
+	for _, list := range [][]string{userDenialMarkers, transientMarkers, permanentMarkers, {"permission denied"}} {
+		for _, m := range list {
+			if strings.Contains(msg, m) {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 func fieldValue(item sdk.Item) string {

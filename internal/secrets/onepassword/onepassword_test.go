@@ -56,8 +56,8 @@ func (f *fakeAPI) EnvListSecrets(_ context.Context, env string) (map[string]stri
 	return f.envs[env], nil
 }
 
-func staticDo(api opAPI) func(context.Context, func(opAPI) error) error {
-	return func(_ context.Context, f func(opAPI) error) error { return f(api) }
+func staticDo(api opAPI) func(context.Context, callFunc) (any, error) {
+	return func(ctx context.Context, f callFunc) (any, error) { return f(ctx, api) }
 }
 
 func TestOpResolve(t *testing.T) {
@@ -232,11 +232,11 @@ func TestFactoriesEnabled(t *testing.T) {
 func TestSharedLazyPerConfig(t *testing.T) {
 	a := config.OnePasswordConfig{Enabled: true, Auth: "desktop", Account: "one"}
 	b := config.OnePasswordConfig{Enabled: true, Auth: "desktop", Account: "two"}
-	l1 := sharedLazy(a)
-	if l2 := sharedLazy(a); l2 != l1 {
+	l1 := sharedLazy(a, time.Minute)
+	if l2 := sharedLazy(a, time.Minute); l2 != l1 {
 		t.Fatal("equal config must share the same lazy client")
 	}
-	if l3 := sharedLazy(b); l3 == l1 {
+	if l3 := sharedLazy(b, time.Minute); l3 == l1 {
 		t.Fatal("changed config must create a new lazy client")
 	}
 }
@@ -393,11 +393,15 @@ func TestRetryAlsoFails(t *testing.T) {
 	}
 }
 
+// TestConcurrentFailuresRecreateOnce: service-account calls run
+// concurrently (desktop calls never overlap), and their concurrent failures
+// on one client recreate it once.
 func TestConcurrentFailuresRecreateOnce(t *testing.T) {
+	withTokenLookup(t, func(context.Context, string) (string, error) { return "tok", nil })
 	broken := &errAPI{err: errDropped, wait: make(chan struct{})}
 	good := &errAPI{}
 	mk, n := seqClients(broken, good)
-	l := newLazy(config.OnePasswordConfig{Auth: "desktop"}, mk)
+	l := newLazy(config.OnePasswordConfig{Auth: "service-account"}, mk)
 	p := &opProvider{do: l.do}
 	const workers = 16
 	var wg sync.WaitGroup
@@ -434,6 +438,9 @@ func TestPermanentError(t *testing.T) {
 		{errors.New("no vault matched the secret reference query"), true},
 		{errors.New("secret reference is not prefixed with \"op://\""), true},
 		{errors.New("invalid secret reference"), true},
+		{errors.New("invalid field name"), true},
+		// a client that 1Password's lock invalidated: a new client works
+		{errors.New("invalid client id"), false},
 		{errors.New("environment not found"), true},
 		{errors.New(`duplicate variable "X"`), true},
 		{context.Canceled, true},

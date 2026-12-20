@@ -99,7 +99,7 @@ service_account_token_keyring_account = ""   # keyring account holding the token
 inherit = []                    # extra daemon env vars passed to children
 
 [timeouts]
-approval = "60s"                # how long an approval dialog waits
+approval = "60s"                # how long an approval dialog, or a 1Password lookup, waits
 secret_cache = "5m"             # resolved secrets are cached in memory this long
 backend_idle = "10m"            # idle backends are stopped
 elicitation = "10m"             # parked elicitation requests expire
@@ -159,13 +159,14 @@ Check a reference without starting a server: `keyhole secret test '${op://Privat
 | `keyhole daemon` in a terminal | the terminal app, e.g. Konsole |
 | `keyhole secret test` | keyhole |
 
-To recognise it: the prompt appears right after keyhole's own approval dialog or a request to a server with an `op://` or `op-env:` reference, and the daemon log shows `asking 1Password to authorize keyhole` at the same moment (not with `log_level = "warn"`).
+To recognise it: the prompt appears right after keyhole's own approval dialog or a request to a server with an `op://` or `op-env:` reference, and the daemon log shows `asking 1Password to authorize keyhole` at the same moment (not with `log_level = "warn"`). The line also appears when a lookup follows more than about 10 idle minutes, because 1Password then asks again.
 
 **How often it asks.** The authorization lasts until 10 minutes of inactivity, until 1Password locks, or until the daemon restarts. Resolved values are cached for `timeouts.secret_cache` (default `5m`).
 
 **When it fails:**
 
-- 1Password not running, locked or restarted: only servers with 1Password references fail, naming the reference. The next connection retries; no daemon restart needed.
+- 1Password not running, locked or restarted: only servers with 1Password references fail, naming the reference. The next connection retries; no daemon restart needed. After a lock, 1Password shows its unlock prompt and then asks to authorize keyhole again.
+- You leave 1Password's prompt unanswered: the request fails after `timeouts.approval` (default `60s`) with "1Password did not answer within <time>". Until you answer the prompt, or the daemon restarts, every other 1Password lookup fails at once with "1Password is waiting for an answer to an earlier prompt; approve it in 1Password", so a second prompt never stacks up. A late answer still counts: approving authorizes keyhole, and denying starts the 60-second pause below.
 - You deny 1Password's prompt: keyhole stops asking for 60 seconds. Meanwhile every 1Password lookup, in every project, fails with "1Password authorization was denied; keyhole asks again after <time>"; cached values still work. Run `keyhole status --flush-secrets` to be asked again at once.
 
 ## keyhole.json
