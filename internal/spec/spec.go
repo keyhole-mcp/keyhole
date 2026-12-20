@@ -18,6 +18,10 @@ import (
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// ReservedName is the name of keyhole's built-in server, which every profile
+// gets; a keyhole.json must not use it.
+const ReservedName = "keyhole"
+
 // File is the top-level keyhole.json document.
 type File struct {
 	MCPServers map[string]Server `json:"mcpServers"`
@@ -95,6 +99,9 @@ func (f File) Validate() error {
 		if !nameRE.MatchString(n) {
 			return fmt.Errorf("server name %q must match %s", n, nameRE)
 		}
+		if n == ReservedName {
+			return fmt.Errorf("server name %q is reserved for keyhole's built-in server; rename it", n)
+		}
 		if err := f.MCPServers[n].validate(); err != nil {
 			return fmt.Errorf("server %q: %w", n, err)
 		}
@@ -165,6 +172,13 @@ func ParseEnvFrom(e string) (subst.Ref, error) {
 		return subst.Ref{}, fmt.Errorf("envFrom %q: unknown scheme %q", e, scheme)
 	}
 	return subst.Ref{Scheme: scheme, Path: ref}, nil
+}
+
+// NeedsApproval reports whether starting the server goes through the
+// approval gate: every local server, and remote ones with references.
+func (s Server) NeedsApproval() bool {
+	k, _ := s.Kind()
+	return k == "stdio" || len(s.Refs()) > 0
 }
 
 // Refs lists the unique references the server needs, including envFrom

@@ -132,3 +132,30 @@ func TestValidateEnvKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRejectsReservedName(t *testing.T) {
+	err := File{MCPServers: map[string]Server{"keyhole": {Command: "x"}}}.Validate()
+	if err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("err = %v, want a reserved-name error", err)
+	}
+	for _, n := range []string{"Keyhole", "keyhole2"} {
+		if err := (File{MCPServers: map[string]Server{n: {Command: "x"}}}).Validate(); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}
+
+func TestServerNeedsApproval(t *testing.T) {
+	for _, tc := range []struct {
+		s    Server
+		want bool
+	}{
+		{Server{Command: "x"}, true},
+		{Server{URL: "https://a"}, false},
+		{Server{URL: "https://a", Headers: map[string]string{"A": "${keyring:t}"}}, true},
+	} {
+		if got := tc.s.NeedsApproval(); got != tc.want {
+			t.Errorf("%+v: got %v, want %v", tc.s, got, tc.want)
+		}
+	}
+}
