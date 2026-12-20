@@ -230,3 +230,39 @@ func TestRestartKeepsBuiltin(t *testing.T) {
 		t.Fatalf("tools = %v", got)
 	}
 }
+
+// TestBuiltinOutputHasNoTokenOrSecret calls every built-in tool through the
+// real endpoint after the secret was resolved, and checks no output carries
+// the endpoint token or the secret value.
+func TestBuiltinOutputHasNoTokenOrSecret(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	r := e.apply(secretSpec(e))
+	if got, err := callEnv(t, r.Servers["srv"], "TOKEN"); err != nil || got != secretValue {
+		t.Fatalf("srv: %q %v", got, err)
+	}
+	st := r.Servers["keyhole"]
+	token := strings.TrimPrefix(st.Headers["Authorization"], "Bearer ")
+	cs, err := connect(t, st.URL, st.Headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := json.Marshal(secretSpec(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]map[string]any{"bootstrap": {}, "validate": {"spec": string(draft)}}
+	for tool, args := range calls {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %+v", tool, err, res)
+		}
+		b, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), token) || strings.Contains(string(b), secretValue) {
+			t.Errorf("%s output contains the token or the secret value", tool)
+		}
+	}
+}

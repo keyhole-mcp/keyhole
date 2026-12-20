@@ -117,16 +117,6 @@ func TestValidateNoStoredSpec(t *testing.T) {
 	}
 }
 
-func TestValidateDoesNotEchoSecretsOrToken(t *testing.T) {
-	st := newFake()
-	st.stored = &spec.File{MCPServers: map[string]spec.Server{"a": {Command: "x"}}}
-	res := call(t, st, "validate", map[string]any{"spec": `{"mcpServers":{"b":{"command":"nope"}}}`})
-	all := text(res) + string(mustJSON(t, res.StructuredContent))
-	if strings.Contains(all, sentinelToken) {
-		t.Fatal("output contains the endpoint token")
-	}
-}
-
 // apply reports a server with a missing provider or command as an error and
 // shows no dialog for it, so validate must not promise one.
 func TestValidateNoApprovalForServersWithProblems(t *testing.T) {

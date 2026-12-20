@@ -13,16 +13,10 @@ import (
 	"github.com/mahe-fi/keyhole/internal/spec"
 )
 
-// sentinelToken stands for the endpoint token: the fake holds it, but State
-// offers no way to read it, so no output may ever contain it.
-const sentinelToken = "tok-SENTINEL-4f1c"
-
 type fakeState struct {
 	schemes []string
 	stored  *spec.File
 	missing map[string]bool // commands LookPath does not find
-
-	token string //nolint:unused // see sentinelToken
 
 	mu     sync.Mutex
 	looked []string
@@ -47,7 +41,7 @@ func (f *fakeState) LookPath(file string) (string, error) {
 	return "/usr/bin/" + file, nil
 }
 
-func newFake() *fakeState { return &fakeState{schemes: []string{"keyring"}, token: sentinelToken} }
+func newFake() *fakeState { return &fakeState{schemes: []string{"keyring"}} }
 
 // call runs one tool of a built-in server through an in-memory MCP session.
 func call(t *testing.T, st State, tool string, args any) *mcp.CallToolResult {
@@ -118,13 +112,4 @@ func TestToolsListed(t *testing.T) {
 	if strings.Join(names, ",") != "bootstrap,validate" {
 		t.Fatalf("tools = %v, want [bootstrap validate]", names)
 	}
-}
-
-func mustJSON(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }
