@@ -18,6 +18,10 @@ type fakeState struct {
 	stored  *spec.File
 	missing map[string]bool // commands LookPath does not find
 
+	profile  *ProfileInfo
+	facts    map[string]ServerFacts
+	headless string
+
 	mu     sync.Mutex
 	looked []string
 }
@@ -30,6 +34,17 @@ func (f *fakeState) StoredSpec(string) (spec.File, bool) {
 	}
 	return *f.stored, true
 }
+
+func (f *fakeState) Profile(string) (ProfileInfo, bool) {
+	if f.profile == nil {
+		return ProfileInfo{}, false
+	}
+	return *f.profile, true
+}
+
+func (f *fakeState) Facts(_, server string, _ spec.Server) ServerFacts { return f.facts[server] }
+
+func (f *fakeState) Headless() string { return f.headless }
 
 func (f *fakeState) LookPath(file string) (string, error) {
 	f.mu.Lock()
@@ -115,8 +130,8 @@ func TestToolsListed(t *testing.T) {
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
 	}
-	if strings.Join(names, ",") != "bootstrap,validate" {
-		t.Fatalf("tools = %v, want [bootstrap validate]", names)
+	if strings.Join(names, ",") != "bootstrap,status,validate" {
+		t.Fatalf("tools = %v, want [bootstrap status validate]", names)
 	}
 }
 

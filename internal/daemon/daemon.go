@@ -446,6 +446,40 @@ func (b builtinState) StoredSpec(id string) (spec.File, bool) {
 
 func (builtinState) LookPath(file string) (string, error) { return exec.LookPath(file) }
 
+func (b builtinState) Profile(id string) (builtin.ProfileInfo, bool) {
+	p, ok := b.d.store.Get(id)
+	if !ok {
+		return builtin.ProfileInfo{}, false
+	}
+	return builtin.ProfileInfo{ProjectDir: p.ProjectDir, Applied: p.Updated, Spec: p.Spec}, true
+}
+
+func (b builtinState) Headless() string { return b.d.cfg.Approval.Headless }
+
+// Facts builds the approval request as Acquire does (which hashes a local
+// server's executable, through the gate's cache) and reads the gate's and the
+// manager's state for it; nothing is asked, started or resolved.
+func (b builtinState) Facts(id, name string, s spec.Server) builtin.ServerFacts {
+	f := builtin.ServerFacts{Backend: b.d.mgr.State(backend.Key{Profile: id, Server: name})}
+	p, ok := b.d.store.Get(id)
+	if !ok {
+		return f
+	}
+	r, err := approval.NewRequest(id, p.ProjectDir, name, s)
+	if err != nil {
+		f.RequestErr = err.Error()
+		return f
+	}
+	f.NeedsApproval = r.NeedsApproval()
+	f.Gate = b.d.gate.State(r)
+	for _, pe := range b.d.gate.Pending() {
+		if pe.Request.Profile == id && pe.Request.Server == name {
+			f.PendingID = pe.ID
+		}
+	}
+	return f
+}
+
 // Remove implements control.Service.
 func (d *daemon) Remove(id string) error {
 	end, err := d.begin()
