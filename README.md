@@ -67,7 +67,7 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
    MCP_TIMEOUT=90000 claude
    ```
 
-   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes the harness file (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex), gitignored, with local URLs and an endpoint token. Secrets are resolved only when the harness first connects, so that is when 1Password asks you to authorize keyhole; `MCP_TIMEOUT` gives Claude Code time to wait for that prompt or an approval dialog. Claude Code also asks you to trust the project's MCP servers on first use.
+   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes the harness file (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex), gitignored, with local URLs and an endpoint token. Secrets are resolved only when the harness first connects, so that is when 1Password asks you to authorize the daemon. This is a second prompt, separate from the one `secret test` caused in step 4, and on Linux it names "Unknown Application" for the installed service; allow it ([the authorization prompt](#1password)). `MCP_TIMEOUT` gives Claude Code time to wait for that prompt or an approval dialog. Claude Code also asks you to trust the project's MCP servers on first use.
 
 Run `keyhole apply` again whenever `keyhole.json` changes. Approvals live only in the daemon's memory, so the dialogs come back after the daemon restarts or you log in again.
 
