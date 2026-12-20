@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/backend"
+	"github.com/mahe-fi/keyhole/internal/builtin"
 	"github.com/mahe-fi/keyhole/internal/config"
 	"github.com/mahe-fi/keyhole/internal/control"
 	"github.com/mahe-fi/keyhole/internal/dataplane"
@@ -45,8 +47,9 @@ type Overrides struct {
 
 // live is the in-memory serving state of one profile.
 type live struct {
-	token string
-	eps   map[string]*proxy.Endpoint
+	token   string
+	eps     map[string]*proxy.Endpoint
+	builtin *builtin.Server // served as spec.ReservedName
 }
 
 type daemon struct {
@@ -132,7 +135,7 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 	}
 
 	for _, p := range store.List() {
-		d.live[p.ID] = &live{token: p.Token, eps: d.endpoints(p, nil, nil)}
+		d.live[p.ID] = &live{token: p.Token, eps: d.endpoints(p, nil, nil), builtin: d.newBuiltin(p.ID)}
 	}
 	defer d.closeAll()
 	d.prune()
@@ -205,15 +208,24 @@ func (a guiApprover) Pending() []approval.PendingEntry {
 }
 
 // Lookup implements dataplane.Registry.
-func (d *daemon) Lookup(profileID, server string) (*proxy.Endpoint, string, bool) {
+func (d *daemon) Lookup(profileID, server string) (dataplane.Endpoint, string, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	l := d.live[profileID]
 	if l == nil {
 		return nil, "", false
 	}
+	if server == spec.ReservedName {
+		if l.builtin == nil {
+			return nil, "", false // never a typed nil inside the interface
+		}
+		return l.builtin, l.token, true
+	}
 	ep, ok := l.eps[server]
-	return ep, l.token, ok
+	if !ok || ep == nil {
+		return nil, "", false // never a typed nil inside the interface
+	}
+	return ep, l.token, true
 }
 
 // Touch implements dataplane.Registry.
@@ -224,6 +236,12 @@ func (d *daemon) Touch(profileID string) { d.store.Touch(profileID, d.now()) }
 func (d *daemon) endpoints(p profile.Profile, keep map[string]*proxy.Endpoint, rebuild []string) map[string]*proxy.Endpoint {
 	eps := make(map[string]*proxy.Endpoint, len(p.Spec.MCPServers))
 	for name, s := range p.Spec.MCPServers {
+		if name == spec.ReservedName {
+			// Stored before the name was reserved: the built-in server takes it.
+			d.log.Warn("profile has a user server named keyhole, which is reserved for the built-in server; it is not served until renamed in keyhole.json",
+				"profile", p.ID)
+			continue
+		}
 		if ep := keep[name]; ep != nil && !slices.Contains(rebuild, name) {
 			eps[name] = ep
 			continue
@@ -325,7 +343,7 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 		s := req.Spec.MCPServers[name]
 		// A reference no enabled provider can resolve fails at every start:
 		// report it now and do not ask for an approval that cannot help.
-		if msg := d.missingProvider(name, s); msg != "" {
+		if msg := builtin.MissingProvider(name, s, d.resolver.Schemes()); msg != "" {
 			status[name] = control.ServerStatus{Status: control.StatusError, Error: msg}
 			continue
 		}
@@ -364,13 +382,25 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 
 	gone := append(slices.Clone(removed), changed...)
+	// d.live[id] cannot change between here and the swap: the profile lock
+	// keeps out other applies and removes of this profile, and begin() keeps
+	// closeAll from clearing d.live until this apply ends.
+	d.mu.RLock()
+	var bs *builtin.Server
+	if l := d.live[id]; l != nil {
+		bs = l.builtin
+	}
+	d.mu.RUnlock()
+	if bs == nil {
+		bs = d.newBuiltin(id)
+	}
 	d.mu.Lock()
 	var prev map[string]*proxy.Endpoint
 	if l := d.live[id]; l != nil {
 		prev = l.eps
 	}
 	eps := d.endpoints(p, prev, changed)
-	d.live[id] = &live{token: token, eps: eps}
+	d.live[id] = &live{token: token, eps: eps, builtin: bs}
 	d.mu.Unlock()
 	for _, name := range gone {
 		if ep := prev[name]; ep != nil {
@@ -396,25 +426,25 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 		st.Headers = map[string]string{"Authorization": "Bearer " + token}
 		resp.Servers[name] = st
 	}
+	resp.Servers[spec.ReservedName] = control.ServerStatus{Status: control.StatusReady, URL: d.url(id, spec.ReservedName),
+		Headers: map[string]string{"Authorization": "Bearer " + token}}
 	return resp, nil
 }
 
-// missingProvider describes the first reference of s whose scheme has no
-// enabled provider, or returns "".
-func (d *daemon) missingProvider(name string, s spec.Server) string {
-	have := d.resolver.Schemes()
-	for _, ref := range s.Refs() {
-		if slices.Contains(have, ref.Scheme) {
-			continue
-		}
-		msg := fmt.Sprintf("server %s uses %s but no provider for scheme %q is enabled", name, ref, ref.Scheme)
-		if t := config.ProviderTable(ref.Scheme); t != "" {
-			msg += fmt.Sprintf("; enable [providers.%s] in the daemon config", t)
-		}
-		return msg
-	}
-	return ""
+func (d *daemon) newBuiltin(id string) *builtin.Server { return builtin.New(id, builtinState{d}) }
+
+// builtinState is the read-only view of the daemon that the built-in server
+// gets: no tokens, no secret values, nothing of other profiles.
+type builtinState struct{ d *daemon }
+
+func (b builtinState) Schemes() []string { return b.d.resolver.Schemes() }
+
+func (b builtinState) StoredSpec(id string) (spec.File, bool) {
+	p, ok := b.d.store.Get(id) // Get returns a copy
+	return p.Spec, ok
 }
+
+func (builtinState) LookPath(file string) (string, error) { return exec.LookPath(file) }
 
 // Remove implements control.Service.
 func (d *daemon) Remove(id string) error {

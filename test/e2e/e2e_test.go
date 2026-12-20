@@ -504,3 +504,93 @@ func TestGitHelperIgnoresInheritedRepoVariables(t *testing.T) {
 		t.Fatal("git init used the inherited GIT_DIR")
 	}
 }
+
+// readMCPJSON returns the endpoints in the project's .mcp.json.
+func readMCPJSON(t *testing.T, project string) map[string]endpoint {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(project, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		MCPServers map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]endpoint{}
+	for n, s := range f.MCPServers {
+		out[n] = endpoint{s.URL, s.Headers}
+	}
+	return out
+}
+
+// TestE2EBuiltinNewProject covers a new project: apply without keyhole.json,
+// the agent uses the built-in server to write it, the user applies it.
+func TestE2EBuiltinNewProject(t *testing.T) {
+	r := newRig(t)
+	specPath := filepath.Join(r.project, "keyhole.json")
+	spec, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(specPath); err != nil {
+		t.Fatal(err)
+	}
+
+	r.keyhole("apply")
+	eps := readMCPJSON(t, r.project)
+	kh, ok := eps["keyhole"]
+	if len(eps) != 1 || !ok {
+		t.Fatalf(".mcp.json endpoints = %v, want only keyhole", eps)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil)
+	cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: kh.url, HTTPClient: &http.Client{Transport: headerRT(kh.headers)},
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect %s: %v", kh.url, err)
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "bootstrap"})
+	if err != nil || res.IsError || len(res.Content) == 0 || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "keyhole.json") {
+		t.Fatalf("bootstrap: %v %+v", err, res)
+	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "validate", Arguments: map[string]any{"spec": string(spec)}})
+	if err != nil || res.IsError {
+		t.Fatalf("validate: %v %+v", err, res)
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	var v struct {
+		OK    bool     `json:"ok"`
+		Added []string `json:"added"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil || !v.OK || !slices.Equal(v.Added, []string{"t"}) {
+		t.Fatalf("validate = %s", b)
+	}
+
+	if err := os.WriteFile(specPath, spec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.keyhole("apply")
+	eps = readMCPJSON(t, r.project)
+	if _, ok := eps["t"]; !ok || len(eps) != 2 {
+		t.Fatalf(".mcp.json endpoints = %v, want t and keyhole", eps)
+	}
+
+	r.finish()
+	if b, err := os.ReadFile(filepath.Join(r.project, ".mcp.json")); err == nil && strings.Contains(string(b), "keyhole") {
+		t.Errorf("keyhole entry remains after remove: %s", b)
+	}
+	resp, err := (&http.Client{Transport: headerRT(kh.headers)}).Post(kh.url, "application/json", strings.NewReader(`{}`))
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Errorf("keyhole endpoint still answers after remove and stop: %d", resp.StatusCode)
+	}
+}

@@ -132,3 +132,44 @@ func TestValidateEnvKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRejectsReservedName(t *testing.T) {
+	err := File{MCPServers: map[string]Server{"keyhole": {Command: "x"}}}.Validate()
+	if err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("err = %v, want a reserved-name error", err)
+	}
+	for _, n := range []string{"Keyhole", "keyhole2"} {
+		if err := (File{MCPServers: map[string]Server{n: {Command: "x"}}}).Validate(); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}
+
+// NeedsApproval is the one rule behind spec.Server.NeedsApproval and
+// approval.Request.NeedsApproval.
+func TestNeedsApprovalRule(t *testing.T) {
+	for _, c := range []struct {
+		stdio bool
+		refs  int
+		want  bool
+	}{{false, 0, false}, {true, 0, true}, {false, 1, true}, {true, 2, true}} {
+		if got := NeedsApproval(c.stdio, c.refs); got != c.want {
+			t.Errorf("NeedsApproval(%v, %d) = %v", c.stdio, c.refs, got)
+		}
+	}
+}
+
+func TestServerNeedsApproval(t *testing.T) {
+	for _, tc := range []struct {
+		s    Server
+		want bool
+	}{
+		{Server{Command: "x"}, true},
+		{Server{URL: "https://a"}, false},
+		{Server{URL: "https://a", Headers: map[string]string{"A": "${keyring:t}"}}, true},
+	} {
+		if got := tc.s.NeedsApproval(); got != tc.want {
+			t.Errorf("%+v: got %v, want %v", tc.s, got, tc.want)
+		}
+	}
+}

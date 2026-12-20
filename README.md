@@ -71,6 +71,8 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
 
 Run `keyhole apply` again whenever `keyhole.json` changes. Approvals live only in the daemon's memory, so the dialogs come back after the daemon restarts or you log in again.
 
+**Or let the agent write `keyhole.json`.** In a project without one, run `keyhole apply` anyway: it writes the harness file with only the [built-in `keyhole` server](#built-in-keyhole-server). Then ask the agent to set up keyhole for the servers you want. It writes references only, checks the file with the built-in server, and asks you to store secrets, run `keyhole apply` and approve.
+
 ## What keyhole guarantees
 
 **Always, even if the agent is not sandboxed:**
@@ -284,7 +286,7 @@ References:
 
 References are allowed in `env`, `args`, `url` and `headers`. A reference that cannot be resolved marks that server failed with an error naming the reference. Resolved values are never scanned for further references. Put secrets in `env`, not `args`: resolved arguments are part of the process command line, which every local user can read through `/proc/<pid>/cmdline` and `ps` (on Linux unless `/proc` is mounted with `hidepid`), sandbox or not.
 
-Server names match `^[A-Za-z0-9_-]{1,64}$`. Children get a minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and the names in `env.inherit`), then `envFrom`, then `env`; the daemon's environment is never passed wholesale.
+Server names match `^[A-Za-z0-9_-]{1,64}$`; `keyhole` is reserved for the [built-in server](#built-in-keyhole-server). Children get a minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and the names in `env.inherit`), then `envFrom`, then `env`; the daemon's environment is never passed wholesale.
 
 ### Sharing keyhole.json with a team
 
@@ -316,14 +318,14 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 
 | Command | What it does |
 | --- | --- |
-| `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness file and writes it. Run it whenever `keyhole.json` changes; it is idempotent. |
+| `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness file and writes it, with the built-in `keyhole` server next to yours. Without `keyhole.json` the project has only the built-in server, and `apply` says so on stderr, even with `-q`, because any servers applied before are removed (an `--in` file that does not exist is an error). Run it whenever `keyhole.json` changes; it is idempotent. |
 | `remove` | Drops the project's profile and removes its entries from the harness file (pass the same `--out` as `apply`). |
 | `status` | Shows profiles, running servers, providers and pending approvals. `--flush-secrets` clears cached secrets and a remembered 1Password denial. |
 | `prune` | Removes profiles (not files) whose project directory is gone or that were unused for `prune_after`. The daemon also prunes at start and hourly. |
 
 **`apply` output.** One line per server: `✓ name url`, `✗ name denied` or `✗ name error: ...`. A server fails with `error` when the daemon cannot find or read its command, or when it uses a reference whose provider is not enabled. Exit code: `0` all ready, `2` some denied or failed, `1` hard error. Warnings go to stderr, even with `-q`, and do not change the exit code; read them, since one says git tracks the harness file and its endpoint token.
 
-**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. `--harness` picks the format and `--out` the path. Before writing, `apply` makes git ignore the file:
+**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. That includes a hand-written entry named `keyhole`, the name of the built-in server: remove it, or pass `--force` to replace it. `--harness` picks the format and `--out` the path. Before writing, `apply` makes git ignore the file:
 
 - inside the project: an entry in the project's `.gitignore`;
 - outside the project, in another git repository: an entry in that repository's `.git/info/exclude`, which is local to that clone and never committed;
@@ -352,6 +354,15 @@ keyhole apply --harness codex
 This writes `.codex/config.toml` (`[mcp_servers.<name>]` with `url`, `http_headers` and `startup_timeout_sec = 90`) and gitignores it. Codex reads project config only in trusted projects; `apply` prints a reminder. keyhole rewrites the file as TOML, so comments and key order in it are not preserved.
 
 Generated harness files are ignored by git (and `apply` warns when git tracks one). They contain only localhost URLs and the endpoint token. Only `keyhole.json` is committed.
+
+### Built-in keyhole server
+
+Every project also gets a server named `keyhole`, served by the daemon itself. Its instructions, which agents such as Claude Code read before loading any tool, say that keyhole manages the project's MCP servers: to change them, the agent calls `bootstrap` and edits `keyhole.json`, and never adds servers to `.mcp.json` or `.codex/config.toml` or runs `claude mcp add` or `codex mcp add`, which would bypass keyhole's approval and secret handling. It gives the agent two read-only tools:
+
+- `bootstrap`: how to write `keyhole.json` (format, reference syntax, which providers this daemon has enabled, examples), the servers the project already has, and the workflow.
+- `validate`: checks a `keyhole.json` the agent wrote before you run `keyhole apply`. It reports what `apply` would reject, references whose provider is not enabled, commands not on the daemon's `PATH`, and which servers `apply` would add, change or remove and show an approval dialog for.
+
+It starts no process and resolves no secret, so it needs no approval. It never checks whether a secret exists, changes nothing, and sees only this project: its server names and the reference strings in its `keyhole.json`, never a value. `validate` does tell the agent whether a command is on the daemon's `PATH` and whether an executable exists at an absolute path it names, which a sandbox might otherwise hide.
 
 ### direnv and setup scripts
 
@@ -395,7 +406,7 @@ This mode gives no protection against an unsandboxed agent, which can run the sa
 - Port in use: another process holds `listen`. Change `listen` in the config, restart the daemon (`keyhole service install`, or rerun `keyhole daemon`), then run `keyhole apply` again so the emitted URLs change.
 - A server is `denied` after repeated denials: run `keyhole approvals revoke <server>` in the project to reset its denial counters, then `keyhole apply` to ask again.
 - A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry a `backend start failed` warning with the `server`, `profile` and error (repeats of the same error are dropped for 30 s), and each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
-- `apply` reports `error: server "x": command "y" not found`, or a backend is not found after a `PATH` change: the daemon resolves commands with the `PATH` captured at `keyhole service install`, not your shell's. Run `keyhole service install` again, or use an absolute `command`.
+- `apply` reports `error: server "x": command "y" not found`, or a backend is not found after a `PATH` change: the installed service resolves commands with the `PATH` captured at `keyhole service install`, and a daemon started with `keyhole daemon` with the `PATH` it was started with; either can differ from your shell's. From a shell whose `PATH` has the command, run `keyhole service install` again or restart `keyhole daemon`, or use an absolute `command`.
 - 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`. After the app restarts or relocks, the next connection retries on its own. After you denied the prompt by mistake, run `keyhole status --flush-secrets` to be asked again at once.
 
 ## Development
