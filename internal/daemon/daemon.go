@@ -216,6 +216,9 @@ func (d *daemon) Lookup(profileID, server string) (dataplane.Endpoint, string, b
 		return nil, "", false
 	}
 	if server == spec.ReservedName {
+		if l.builtin == nil {
+			return nil, "", false // never a typed nil inside the interface
+		}
 		return l.builtin, l.token, true
 	}
 	ep, ok := l.eps[server]
@@ -379,11 +382,20 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 
 	gone := append(slices.Clone(removed), changed...)
+	// The profile lock keeps d.live[id] from changing between here and the swap.
+	d.mu.RLock()
+	var bs *builtin.Server
+	if l := d.live[id]; l != nil {
+		bs = l.builtin
+	}
+	d.mu.RUnlock()
+	if bs == nil {
+		bs = d.newBuiltin(id)
+	}
 	d.mu.Lock()
 	var prev map[string]*proxy.Endpoint
-	bs := d.newBuiltin(id)
 	if l := d.live[id]; l != nil {
-		prev, bs = l.eps, l.builtin
+		prev = l.eps
 	}
 	eps := d.endpoints(p, prev, changed)
 	d.live[id] = &live{token: token, eps: eps, builtin: bs}
