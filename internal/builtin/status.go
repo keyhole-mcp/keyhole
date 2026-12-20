@@ -100,12 +100,12 @@ func (s *Server) status(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.C
 		if n != spec.ReservedName {
 			f = s.st.Facts(s.profile, n, sv)
 		}
-		out.Servers = append(out.Servers, serverStatus(n, sv, f, have))
+		out.Servers = append(out.Servers, serverStatus(n, sv, f, have, out.Headless))
 	}
 	return statusText(out), out, nil
 }
 
-func serverStatus(name string, sv spec.Server, f ServerFacts, have []string) ServerStatus {
+func serverStatus(name string, sv spec.Server, f ServerFacts, have []string, headless string) ServerStatus {
 	st := ServerStatus{Name: name, Kind: "remote", Shared: sv.Shared, Refs: []string{},
 		Running: f.Backend.Running, Denials: f.Gate.Denials, MaxDenials: f.Gate.MaxDenials}
 	if k, _ := sv.Kind(); k == "stdio" {
@@ -118,7 +118,7 @@ func serverStatus(name string, sv spec.Server, f ServerFacts, have []string) Ser
 		t := f.Backend.LastUsed
 		st.LastUsed = &t
 	}
-	st.State, st.Message, st.Next = deriveState(name, sv, f, have)
+	st.State, st.Message, st.Next = deriveState(name, sv, f, have, headless)
 	if st.State == StateFailing && f.Backend.Failure != nil && f.RequestErr == "" {
 		t := f.Backend.Failure.At
 		st.At = &t
@@ -131,7 +131,7 @@ func serverStatus(name string, sv spec.Server, f ServerFacts, have []string) Ser
 
 // deriveState picks the first matching state, in order of what blocks the
 // server most directly.
-func deriveState(name string, sv spec.Server, f ServerFacts, have []string) (state, message, next string) {
+func deriveState(name string, sv spec.Server, f ServerFacts, have []string, headless string) (state, message, next string) {
 	g := f.Gate
 	switch {
 	case name == spec.ReservedName:
@@ -166,10 +166,16 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string) (sta
 		return StateFailing, f.Backend.Failure.Message, next
 	case f.NeedsApproval && !g.Approved && g.NoGUI:
 		return StateNeedsApproval, g.LastError,
-			`no approval dialog can be shown, so every call is denied; the user imports the display into the service (systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY), installs zenity or kdialog, or sets approval.headless = "cli" in the keyhole config and restarts the daemon`
+			`no approval dialog can be shown, so every call is denied; the user runs keyhole from a desktop session (on Linux: systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY, and zenity or kdialog installed), or sets approval.headless = "cli" in the keyhole config and restarts the daemon`
+	case f.NeedsApproval && !g.Approved && g.TimedOut && headless == "cli":
+		return StateNeedsApproval, g.LastError,
+			"nobody approved the last request in time; call it again, then ask the user to run keyhole approvals list and keyhole approve <id> in a terminal"
 	case f.NeedsApproval && !g.Approved && g.TimedOut:
 		return StateNeedsApproval, g.LastError,
 			"nobody answered the last approval dialog in time; the next call shows it again, so tell the user to watch for it"
+	case f.NeedsApproval && !g.Approved && g.LastError != "":
+		return StateNeedsApproval, g.LastError,
+			"the last approval request failed without an answer; the next call tries again and may fail the same way, so tell the user what the message says (the daemon log has details)"
 	case f.NeedsApproval && !g.Approved:
 		return StateNeedsApproval, "not approved since the daemon started",
 			"the next call shows the user an approval dialog; tell the user to expect it"

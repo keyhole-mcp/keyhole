@@ -169,7 +169,9 @@ func TestStatusNoGUIHeadlessDeny(t *testing.T) {
 
 func TestStatusDialogTimedOut(t *testing.T) {
 	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, TimedOut: true, LastError: "approval timed out after 1m0s"}}
-	one(t, statusFake(local, f), "needs approval", "nobody answered")
+	st := statusFake(local, f)
+	st.headless = "deny"
+	one(t, st, "needs approval", "nobody answered")
 }
 
 func TestStatusAutoDeniedCountsVariants(t *testing.T) {
@@ -185,5 +187,23 @@ func TestStatusRequestErrorNotOnPath(t *testing.T) {
 	s := one(t, statusFake(spec.Server{Command: "/opt/x"}, f), "failing", "")
 	if strings.Contains(s.Next, "PATH") {
 		t.Fatalf("next blames PATH for an absolute command: %q", s.Next)
+	}
+}
+
+func TestStatusOtherGateError(t *testing.T) {
+	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, LastError: "approver panicked"}}
+	s := one(t, statusFake(local, f), "needs approval", "")
+	if s.Message != "approver panicked" || strings.Contains(s.Next, "the next call shows the user an approval dialog") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestStatusTimeoutInCLIMode(t *testing.T) {
+	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, TimedOut: true, LastError: "approval timed out after 1m0s"}}
+	st := statusFake(local, f)
+	st.headless = "cli"
+	s := one(t, st, "needs approval", "keyhole approve")
+	if strings.Contains(s.Next, "dialog") {
+		t.Fatalf("cli mode mentions a dialog: %q", s.Next)
 	}
 }
