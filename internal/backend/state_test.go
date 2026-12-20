@@ -2,12 +2,14 @@ package backend_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/backend"
 )
 
@@ -132,5 +134,56 @@ func TestStateSharedReportsSlot(t *testing.T) {
 		if st := e.m.State(k); st.Running || st.Backoff != time.Second {
 			t.Fatalf("%v state %+v", k, st)
 		}
+	}
+}
+
+func TestStateIgnoresOtherGateErrors(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	e.appr.SetErr(approval.ErrNoGUI)
+	d := e.def("p1", "srv", false)
+	if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); !errors.Is(err, approval.ErrNoGUI) {
+		t.Fatalf("err = %v", err)
+	}
+	if st := e.m.State(d.Key); st.Failure != nil {
+		t.Fatalf("gate error recorded as failure: %+v", st)
+	}
+}
+
+func TestStateSharedCrashNamesEachProfilesServer(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d1, d2 := e.def("p1", "db", true), e.def("p2", "database", true)
+	d1.Spec.Cwd, d2.Spec.Cwd = "/tmp", "/tmp"
+	b, err := e.m.Acquire(context.Background(), d1, backend.Listener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Acquire(context.Background(), d2, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	crash(t, b)
+	waitFor(t, func() bool { return e.m.State(d2.Key).Failure != nil })
+	if msg := e.m.State(d2.Key).Failure.Message; !strings.Contains(msg, "database") || strings.Contains(msg, "db ") {
+		t.Fatalf("p2 sees %q", msg)
+	}
+}
+
+func TestStateSharedRestartClearsCrashForAll(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	d1, d2 := e.def("p1", "srv", true), e.def("p2", "srv", true)
+	d1.Spec.Cwd, d2.Spec.Cwd = "/tmp", "/tmp"
+	b, err := e.m.Acquire(context.Background(), d1, backend.Listener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Acquire(context.Background(), d2, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	crash(t, b)
+	waitFor(t, func() bool { return e.m.State(d2.Key).Failure != nil })
+	if _, err := e.m.Acquire(context.Background(), d1, backend.Listener{}); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.m.State(d2.Key); st.Failure != nil || !st.Running {
+		t.Fatalf("p2 after p1 restarted the shared backend: %+v", st)
 	}
 }

@@ -276,6 +276,20 @@ func (b *Backend) watch(cs *mcp.ClientSession) {
 	}
 	b.failures++
 	b.lastFailure = now
+	keys := b.keysLocked()
+	b.mu.Unlock()
+	b.m.recordCrash(keys)
+}
+
+// keys lists the keys using the backend: holders, listeners and, for a
+// private backend, its own key.
+func (b *Backend) keys() []Key {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.keysLocked()
+}
+
+func (b *Backend) keysLocked() []Key {
 	keys := make([]Key, 0, len(b.holders)+len(b.listeners)+1)
 	if !b.shared {
 		keys = append(keys, b.primary)
@@ -284,10 +298,11 @@ func (b *Backend) watch(cs *mcp.ClientSession) {
 		keys = append(keys, k)
 	}
 	for k := range b.listeners {
-		keys = append(keys, k)
+		if _, dup := b.holders[k]; !dup {
+			keys = append(keys, k)
+		}
 	}
-	b.mu.Unlock()
-	b.m.recordFailure("server "+b.name+" exited unexpectedly", keys...)
+	return keys
 }
 
 // stop closes the session deliberately: not a failure, no backoff.

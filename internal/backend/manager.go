@@ -134,8 +134,16 @@ func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 	}
 	switch {
 	case err == nil:
+		// The backend runs: forget this key's failure, and a crash recorded
+		// on any other key sharing it.
+		others := b.keys()
 		m.failMu.Lock()
 		delete(m.fails, d.Key)
+		for _, k := range others {
+			if m.fails[k].Crash {
+				delete(m.fails, k)
+			}
+		}
 		m.failMu.Unlock()
 	case ctx.Err() == nil && !errors.Is(err, ErrClosed):
 		m.logStartFailure(d.Key, err)
@@ -157,6 +165,7 @@ func (e gateError) Unwrap() error { return e.err }
 type Failure struct {
 	Message string // sanitized: reference and variable names, never values
 	At      time.Time
+	Crash   bool // the running backend exited, as opposed to a failed start
 }
 
 // ServerState is what the manager knows about one key.
@@ -167,11 +176,20 @@ type ServerState struct {
 	Backoff         time.Duration // how long the next Acquire waits before connecting; 0 if not at all
 }
 
-func (m *Manager) recordFailure(msg string, keys ...Key) {
+func (m *Manager) recordFailure(msg string, k Key) {
+	now := m.deps.Now()
+	m.failMu.Lock()
+	m.fails[k] = Failure{Message: msg, At: now}
+	m.failMu.Unlock()
+}
+
+// recordCrash records a crash on every key using the backend, each under its
+// own server name (a shared backend serves different names).
+func (m *Manager) recordCrash(keys []Key) {
 	now := m.deps.Now()
 	m.failMu.Lock()
 	for _, k := range keys {
-		m.fails[k] = Failure{Message: msg, At: now}
+		m.fails[k] = Failure{Message: "server " + k.Server + " exited unexpectedly", At: now, Crash: true}
 	}
 	m.failMu.Unlock()
 }
