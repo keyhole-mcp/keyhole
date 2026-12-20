@@ -126,3 +126,17 @@ func TestValidateDoesNotEchoSecretsOrToken(t *testing.T) {
 		t.Fatal("output contains the endpoint token")
 	}
 }
+
+// apply reports a server with a missing provider or command as an error and
+// shows no dialog for it, so validate must not promise one.
+func TestValidateNoApprovalForServersWithProblems(t *testing.T) {
+	st := newFake()
+	st.missing = map[string]bool{"nope": true}
+	out, _ := validate(t, st, `{"mcpServers":{
+		"a":{"command":"nope"},
+		"b":{"command":"x","env":{"T":"${op://V/I/f}"}},
+		"c":{"command":"x"}}}`)
+	if !slices.Equal(out.Approvals, []string{"c"}) {
+		t.Fatalf("approvals = %v, want [c]", out.Approvals)
+	}
+}

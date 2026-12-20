@@ -59,13 +59,16 @@ func (s *Server) validate(_ context.Context, _ *mcp.CallToolRequest, in Validate
 	}
 	sort.Strings(names)
 	have := s.st.Schemes()
+	broken := map[string]bool{} // apply reports these as errors and asks no approval
 	for _, n := range names {
 		sv := f.MCPServers[n]
 		if msg := MissingProvider(n, sv, have); msg != "" {
 			out.Problems = append(out.Problems, Problem{n, msg})
+			broken[n] = true
 		}
 		if msg := s.checkCommand(sv); msg != "" {
 			out.Problems = append(out.Problems, Problem{n, msg})
+			broken[n] = true
 		}
 	}
 	stored, _ := s.st.StoredSpec(s.profile)
@@ -74,7 +77,7 @@ func (s *Server) validate(_ context.Context, _ *mcp.CallToolRequest, in Validate
 	out.Removed = append(out.Removed, removed...)
 	out.Changed = append(out.Changed, changed...)
 	for _, n := range names {
-		if (slices.Contains(added, n) || slices.Contains(changed, n)) && f.MCPServers[n].NeedsApproval() {
+		if (slices.Contains(added, n) || slices.Contains(changed, n)) && f.MCPServers[n].NeedsApproval() && !broken[n] {
 			out.Approvals = append(out.Approvals, n)
 		}
 	}
