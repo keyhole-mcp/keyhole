@@ -38,25 +38,25 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
           set -e
+          code() { echo "code=$1" >> "$GITHUB_OUTPUT"; exit 0; }
           if [ "$EVENT" = pull_request ]; then
             range="$PR_BASE...$PR_HEAD"
-          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            range="$BEFORE..$AFTER"
           else
-            echo "code=true" >> "$GITHUB_OUTPUT" # no previous commit to compare with
-            exit 0
+            # On main, compare with the last release: that is what
+            # semantic-release would release, so a docs-only push after an
+            # unreleased (or failed) code change still runs everything.
+            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$AFTER" 2>/dev/null) || code true
+            range="$tag..$AFTER"
           fi
           # Documentation is Markdown anywhere and everything under
           # documentation/; anything else, workflows included, is code.
-          if git diff --name-only "$range" -- . ':(exclude)*.md' ':(exclude)documentation/**' | grep -q .; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
+          # A diff that fails counts as code.
+          files=$(git diff --name-only "$range" -- . ':(exclude)*.md' ':(exclude)documentation/**') || code true
+          if [ -n "$files" ]; then code true; fi
+          code false
       - name: lint commit messages
         if: github.event_name == 'pull_request'
         env:
