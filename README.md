@@ -146,6 +146,8 @@ keyhole service status
 
 The daemon reads `$XDG_CONFIG_HOME/keyhole/config.toml` (default `~/.config/keyhole/config.toml`) on Linux and `~/Library/Application Support/keyhole/config.toml` on macOS; `--config <path>` selects another file. A missing file means the defaults. The file never contains secrets, and unknown keys are an error.
 
+The daemon reads the file only when it starts, so restart it after a change: run `keyhole service install` again for the installed service, or stop and rerun `keyhole daemon`. `keyhole secret test` reads the file itself each time it runs, so it can succeed while the running daemon still has the old settings.
+
 ```toml
 listen = "127.0.0.1:7317"       # loopback only: 127.0.0.0/8, ::1 or localhost
 prune_after = "720h"            # remove profiles unused this long
