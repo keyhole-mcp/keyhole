@@ -99,7 +99,7 @@ func (s *Server) checkCommand(sv spec.Server) string {
 		if filepath.IsAbs(c) {
 			return fmt.Sprintf("command %q not found or not executable", c)
 		}
-		return fmt.Sprintf("command %q is not on the daemon's PATH (the installed service uses the PATH saved by keyhole service install, a daemon started in a terminal uses that terminal's, and either can differ from your shell's); use an absolute path, or run keyhole service install again from a shell whose PATH has it", c)
+		return fmt.Sprintf("command %q is not on the daemon's PATH (the installed service uses the PATH saved by keyhole service install, a daemon started with keyhole daemon uses the PATH it was started with, and either can differ from your shell's); use an absolute path, or, from a shell whose PATH has it, run keyhole service install again or restart keyhole daemon", c)
 	}
 	return ""
 }

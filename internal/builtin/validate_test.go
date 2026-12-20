@@ -84,7 +84,7 @@ func TestValidateCommandNotFound(t *testing.T) {
 			t.Errorf("problem %d = %+v", i, p)
 		}
 	}
-	for _, w := range []string{"daemon's PATH", "keyhole service install", "terminal"} {
+	for _, w := range []string{"daemon's PATH", "keyhole service install", "restart keyhole daemon"} {
 		if !strings.Contains(out.Problems[0].Message, w) {
 			t.Errorf("bare-name problem %q does not mention %q", out.Problems[0].Message, w)
 		}
