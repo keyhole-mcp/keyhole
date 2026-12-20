@@ -218,7 +218,7 @@ func errType(err error) string {
 func matchedMarkers(err error) []string {
 	msg := strings.ToLower(err.Error())
 	var out []string
-	for _, list := range [][]string{userDenialMarkers, transientMarkers, permanentMarkers, {"permission denied"}} {
+	for _, list := range [][]string{userDenialMarkers, transientMarkers, permanentMarkers, {"invalid"}, referenceTerms, {"permission denied", "authoriz"}} {
 		for _, m := range list {
 			if strings.Contains(msg, m) {
 				out = append(out, m)

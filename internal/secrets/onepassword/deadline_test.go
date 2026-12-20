@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/mahe-fi/keyhole/internal/secrets"
 )
 
 // blockingMk returns a client constructor whose first call blocks until
@@ -299,17 +300,65 @@ func TestClientBrokenByLockIsReplaced(t *testing.T) {
 	}
 }
 
-// TestFactoryUsesApprovalTimeout: the providers wait at most
+// TestFactoryUsesApprovalTimeout: both providers wait at most
 // timeouts.approval for 1Password.
 func TestFactoryUsesApprovalTimeout(t *testing.T) {
-	var cfg config.Config
-	cfg.Providers.OnePassword = config.OnePasswordConfig{Enabled: true, Auth: "desktop", Account: "deadline-test"}
-	cfg.Timeouts.Approval = config.Duration(17 * time.Second)
-	if _, err := opFactory(cfg); err != nil {
-		t.Fatal(err)
+	for _, factory := range []func(config.Config) (secrets.Provider, error){opFactory, envFactory} {
+		var cfg config.Config
+		cfg.Providers.OnePassword = config.OnePasswordConfig{Enabled: true, Auth: "desktop", Account: "deadline-test"}
+		cfg.Timeouts.Approval = config.Duration(17 * time.Second)
+		if _, err := factory(cfg); err != nil {
+			t.Fatal(err)
+		}
+		sharedMu.Lock()
+		l := shared
+		sharedMu.Unlock()
+		if got := l.currentWait(); got != 17*time.Second {
+			t.Fatalf("wait = %v, want 17s", got)
+		}
+		l.mu.Lock()
+		l.wait = 0 // the next factory must set it again
+		l.mu.Unlock()
 	}
-	if got := sharedLazy(cfg.Providers.OnePassword, 17*time.Second).wait; got != 17*time.Second {
-		t.Fatalf("wait = %v, want 17s", got)
+}
+
+// TestItemAccessDeniedIsNotADenial: a call that fails because an item or
+// vault is not accessible is not the user's answer to an authorization
+// prompt, so it starts no cooldown for every other lookup.
+func TestItemAccessDeniedIsNotADenial(t *testing.T) {
+	api := &errAPI{err: errors.New("error resolving secret reference: access denied to the item")}
+	mk, _ := seqClients(api)
+	l := quietLazy("desktop", mk)
+	p := &opProvider{do: l.do}
+	for range 2 {
+		_, err := p.Resolve(context.Background(), "op://V/I/f")
+		if err == nil || strings.Contains(err.Error(), "authorization was denied") {
+			t.Fatalf("error = %v, want the item error, not a denial", err)
+		}
+	}
+	if api.calls.Load() != 2 {
+		t.Fatalf("%d calls reached 1Password, want 2 (no cooldown)", api.calls.Load())
+	}
+}
+
+// TestCancelledCallersLateDenialStartsCooldown: a denial answered after the
+// request was cancelled is still the user's answer.
+func TestCancelledCallersLateDenialStartsCooldown(t *testing.T) {
+	mk, started, release, n := blockingMk(func() (opAPI, error) { return nil, errors.New(sdkDenial) })
+	l := quietLazy("desktop", mk)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	if err := within(t, 2*time.Second, get(l, ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	close(release) // the user denies after the request was cancelled
+	var err error
+	waitFor(t, func() bool {
+		err = get(l, context.Background())()
+		return err == nil || !strings.Contains(err.Error(), "waiting for an answer")
+	})
+	if err == nil || !strings.Contains(err.Error(), "authorization was denied") || n.Load() != 1 {
+		t.Fatalf("error = %v after %d creations, want the denial after 1", err, n.Load())
 	}
 }
 

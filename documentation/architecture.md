@@ -199,10 +199,10 @@ Still exposed: root, backend environments (sandbox tier), swap (use encrypted sw
   - Either normally makes 1Password prompt; a creation within 1Password's authorization window (for example the retry after a transient error) may not. A recently used client, the denial cooldown and service-account auth log nothing. After a lock, the next call shows 1Password's unlock prompt without a line, then fails; the retry's creation logs the line.
   - On Linux 1Password cannot read the non-dumpable daemon's `/proc/<pid>/exe`, so its prompt shows "Unknown Application" for the service and the terminal app when the daemon runs from a terminal (ADR 0012). The log line lets the user match the prompt to keyhole.
   - The daemon sets `onepassword.PromptHint` to `HardenedPromptHint(runtime.GOOS)`, so on Linux the line also carries a `hint` attribute saying so; the unhardened CLI (`keyhole secret test`) sets no hint.
-- **Denial cooldown.** A failed creation is not cached, except when the user denied the desktop app's authorization prompt, in a creation or in a call that re-authorized. That denial drops the client and is remembered for 60 s on the one shared client:
+- **Denial cooldown.** A failed creation is not cached, except when the user denied the desktop app's authorization prompt, in a creation or in a call that re-authorized (a call's error counts only when it is about authorization, so an item's "access denied" does not). That denial drops the client and is remembered for 60 s on the one shared client:
   - It applies only with `auth = "desktop"`, never to an error wrapping `context.Canceled` or `context.DeadlineExceeded`, and also when the answer arrives after the caller gave up. Denials are recognised as described under Retry.
   - During the cooldown, every 1Password lookup (`op` and `op-env`, every profile) that the resolver cache does not answer returns the denial at once ("1Password authorization was denied; keyhole asks again after <time>") without creating a client, so requests do not prompt again.
-  - A caller whose deadline ended before its turn returns without creating a client.
+  - A caller whose deadline ended before its turn, or as the gate freed, returns without making a call.
   - `Resolver.Flush` (`keyhole status --flush-secrets`) forgets the denial through the `secrets.Flusher` interface.
 - **Retry.** A call that fails with anything other than a permanent error drops the client if it is still the cached one (generation compare, so concurrent service-account failures recreate it once) and is retried once with a new client, unless the caller's deadline has ended; the retry's error is returned.
   - Permanent errors: a reference, item, field or Environment that is missing, ambiguous or invalid (an "invalid" error counts only when it names a reference, secret, item, vault, field, section, Environment or variable); a rate limit; a cancelled caller; the user denying 1Password's authorization prompt (a socket or file "permission denied" is not a denial).
@@ -219,6 +219,7 @@ flowchart TD
   SA -- yes --> ST{earlier call abandoned<br/>and still running?}
   ST -- yes --> WE[fail at once:<br/>waiting for an answer to an earlier prompt]
   ST -- no --> GATE[wait for the one-call gate<br/>until the deadline] --> CC{cached client?}
+  GATE -. deadline passes .-> GE[return context error or no answer,<br/>no call made]
   CC -- yes --> CALL[SDK call<br/>desktop, idle 9.5 min: log the prompt line]
   CC -- no --> DN{denial remembered<br/>and under 60 s old?}
   DN -- yes --> ED[fail at once:<br/>authorization was denied; asks again after time]
@@ -227,10 +228,11 @@ flowchart TD
   NEW -- other error --> FAIL[return error,<br/>no client cached]
   NEW -- ok --> CALL
   CALL -- ok --> OK[value]
-  CALL -- user denied the prompt --> REM
+  CALL -- user denied an authorization prompt --> REM
   CALL -- permanent error --> PERM[return error,<br/>client stays cached]
   CALL -- other error --> DROP[drop the client if still cached<br/>generation compare] --> RETRY[retry once with a new client] --> RES[return the retry's result]
-  GATE -. deadline passes .-> AB[caller returns: context error or no answer;<br/>the call runs on, its late client or denial still counts]
+  NEW -. deadline passes .-> AB[caller returns: context error or no answer;<br/>the call runs on and holds the gate,<br/>its late client or denial still counts]
+  CALL -. deadline passes .-> AB
 ```
 
 ### Approval

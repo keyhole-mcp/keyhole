@@ -245,6 +245,12 @@ func (l *lazy) enter(ctx, wctx context.Context) error {
 		l.mu.Unlock()
 		select {
 		case l.gate <- struct{}{}:
+			// The gate may free just as the deadline passes: a call
+			// started now would be abandoned at once.
+			if wctx.Err() != nil {
+				<-l.gate
+				return l.endErr(ctx)
+			}
 			return nil
 		case <-changed:
 		case <-wctx.Done():
@@ -386,7 +392,9 @@ func (l *lazy) call(ctx context.Context, api opAPI, gen uint64, f callFunc) (any
 		l.lastUse = l.now()
 	}
 	l.mu.Unlock()
-	if err != nil {
+	// Only an error about authorization is the answer to a prompt the call
+	// showed; an item's or vault's "access denied" is not.
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "authoriz") {
 		if denied := l.rememberDenial(err); denied != nil {
 			l.drop(gen)
 			return nil, denied

@@ -180,47 +180,27 @@ func TestFactoryProvidersFlushSharedDenial(t *testing.T) {
 	}
 }
 
-// endingCtx is a context whose Err becomes the given error once end is
-// called, without Done; acquire and rememberDenial only consult Err.
-type endingCtx struct {
-	context.Context
-	mu  sync.Mutex
-	err error
-}
-
-func (c *endingCtx) end(err error) { c.mu.Lock(); c.err = err; c.mu.Unlock() }
-func (c *endingCtx) Err() error    { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
-
 // TestCreationErrorsNotCachedAsDenial: only the user's answer to the desktop
 // app's prompt is remembered. A creation that failed because its context
 // ended, or a service-account error (there is no prompt to deny), is not.
 // A denial answered after the caller gave up is remembered
-// (TestLateDenialStartsCooldown).
+// (TestLateDenialStartsCooldown, TestCancelledCallersLateDenialStartsCooldown).
 func TestCreationErrorsNotCachedAsDenial(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		auth string
-		end  error // when set, the request ends with this error while the prompt is open
 		err  error
 	}{
-		{"wraps Canceled", "desktop", nil, fmt.Errorf("error initializing client: %w", context.Canceled)},
-		{"wraps DeadlineExceeded", "desktop", nil, fmt.Errorf("error initializing client: request cancelled: %w", context.DeadlineExceeded)},
-		{"service account denied", "service-account", nil, errors.New(sdkDenial)},
-		{"service account access denied", "service-account", nil, errors.New("error initializing client: access denied for token")},
+		{"wraps Canceled", "desktop", fmt.Errorf("error initializing client: %w", context.Canceled)},
+		{"wraps DeadlineExceeded", "desktop", fmt.Errorf("error initializing client: request cancelled: %w", context.DeadlineExceeded)},
+		{"service account denied", "service-account", errors.New(sdkDenial)},
+		{"service account access denied", "service-account", errors.New("error initializing client: access denied for token")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withTokenLookup(t, func(context.Context, string) (string, error) { return "tok", nil })
 			l, _, n, allow := denyingLazy(tc.err)
 			l.cfg.Auth = tc.auth
-			ctx := &endingCtx{Context: context.Background()}
-			if tc.end != nil {
-				mk := l.mk
-				l.mk = func(c context.Context, cfg config.OnePasswordConfig, tok string) (opAPI, error) {
-					ctx.end(tc.end) // the request ends while the prompt is open
-					return mk(c, cfg, tok)
-				}
-			}
-			_, err := l.get(ctx)
+			_, err := l.get(context.Background())
 			if err == nil {
 				t.Fatal("want error")
 			}
