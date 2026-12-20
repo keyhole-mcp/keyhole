@@ -35,12 +35,12 @@ const (
 
 type fakeReg struct {
 	mu      sync.Mutex
-	eps     map[string]*proxy.Endpoint
+	eps     map[string]dataplane.Endpoint
 	token   string
 	touched []string
 }
 
-func (r *fakeReg) Lookup(profile, server string) (*proxy.Endpoint, string, bool) {
+func (r *fakeReg) Lookup(profile, server string) (dataplane.Endpoint, string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ep, ok := r.eps[profile+"/"+server]
@@ -53,7 +53,7 @@ func (r *fakeReg) Touch(profile string) {
 	r.touched = append(r.touched, profile)
 }
 
-func (r *fakeReg) set(profile, server string, ep *proxy.Endpoint) {
+func (r *fakeReg) set(profile, server string, ep dataplane.Endpoint) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.eps[profile+"/"+server] = ep
@@ -82,7 +82,7 @@ type env struct {
 
 func newEnv(t *testing.T, opts ...dataplane.Option) *env {
 	t.Helper()
-	e := &env{exe: testutil.BuildTestServer(t), reg: &fakeReg{eps: map[string]*proxy.Endpoint{}, token: token}}
+	e := &env{exe: testutil.BuildTestServer(t), reg: &fakeReg{eps: map[string]dataplane.Endpoint{}, token: token}}
 	prov := &secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": "fake-value"}}
 	e.m = backend.NewManager(backend.Deps{
 		Resolver: secrets.NewResolver([]secrets.Provider{prov}, time.Minute, time.Now),
@@ -122,9 +122,14 @@ func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (e *env) client(t *testing.T, opts *mcp.ClientOptions, version string) *mcp.ClientSession {
 	t.Helper()
+	return e.clientAt(t, e.url, opts, version)
+}
+
+func (e *env) clientAt(t *testing.T, url string, opts *mcp.ClientOptions, version string) *mcp.ClientSession {
+	t.Helper()
 	c := mcp.NewClient(&mcp.Implementation{Name: "dp-test", Version: "0"}, opts)
 	cs, err := c.Connect(context.Background(), &mcp.StreamableClientTransport{
-		Endpoint:   e.url,
+		Endpoint:   url,
 		HTTPClient: &http.Client{Transport: bearerRT{http.DefaultTransport}},
 	}, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
@@ -426,7 +431,8 @@ func TestHandlerRefreshedWhenEndpointReplaced(t *testing.T) {
 	if call(cs) != "hello-env" {
 		t.Fatal("first")
 	}
-	old, _, _ := e.reg.Lookup("p1", "srv")
+	oldEP, _, _ := e.reg.Lookup("p1", "srv")
+	old := oldEP.(*proxy.Endpoint)
 	ep2 := proxy.New(e.m, backend.Def{
 		Key:        backend.Key{Profile: "p1", Server: "srv"},
 		ProjectDir: "/tmp",
@@ -632,5 +638,27 @@ func TestServeListenerShutsDownOnCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("ServeListener did not return")
+	}
+}
+
+// plainEndpoint is an endpoint that is not a proxy, like the built-in server.
+type plainEndpoint struct{ s *mcp.Server }
+
+func (p *plainEndpoint) Server() *mcp.Server { return p.s }
+
+func TestNonProxyEndpointServed(t *testing.T) {
+	e := newEnv(t)
+	s := mcp.NewServer(&mcp.Implementation{Name: "plain", Version: "0"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "ping"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "pong"}}}, nil, nil
+	})
+	e.reg.set("p1", "plain", &plainEndpoint{s})
+	url := e.srv.URL + "/p/p1/plain/mcp"
+	for _, v := range []string{legacy, v2026} {
+		cs := e.clientAt(t, url, nil, v)
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "ping"})
+		if err != nil || text(res) != "pong" {
+			t.Fatalf("%s: %v %+v", v, err, res)
+		}
 	}
 }

@@ -206,7 +206,7 @@ func (a guiApprover) Pending() []approval.PendingEntry {
 }
 
 // Lookup implements dataplane.Registry.
-func (d *daemon) Lookup(profileID, server string) (*proxy.Endpoint, string, bool) {
+func (d *daemon) Lookup(profileID, server string) (dataplane.Endpoint, string, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	l := d.live[profileID]
@@ -214,7 +214,10 @@ func (d *daemon) Lookup(profileID, server string) (*proxy.Endpoint, string, bool
 		return nil, "", false
 	}
 	ep, ok := l.eps[server]
-	return ep, l.token, ok
+	if !ok || ep == nil {
+		return nil, "", false // never a typed nil inside the interface
+	}
+	return ep, l.token, true
 }
 
 // Touch implements dataplane.Registry.

@@ -16,18 +16,25 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/proxy"
 )
 
-// Registry resolves an endpoint and its bearer token.
+// Endpoint is one served MCP server: a proxy endpoint or the built-in server.
+// Implementations must be comparable pointers: the router caches handlers per
+// endpoint and rebuilds them when Lookup returns a different one.
+type Endpoint interface {
+	Server() *mcp.Server
+}
+
+// Registry resolves an endpoint and its bearer token. A missing endpoint is
+// reported with ok false or an untyped nil ep.
 type Registry interface {
-	Lookup(profile, server string) (ep *proxy.Endpoint, token string, ok bool)
+	Lookup(profile, server string) (ep Endpoint, token string, ok bool)
 	// Touch records activity on a profile (for pruning).
 	Touch(profile string)
 }
 
 type handlers struct {
-	ep        *proxy.Endpoint
+	ep        Endpoint
 	stateless http.Handler
 	stateful  http.Handler
 }
@@ -112,7 +119,7 @@ func (r *router) evict(profile, server string) {
 
 // handlersFor returns the cached handlers for ep. A different endpoint for
 // the same (profile, server) replaces, and so drops, the old entry.
-func (r *router) handlersFor(profile, server string, ep *proxy.Endpoint) *handlers {
+func (r *router) handlersFor(profile, server string, ep Endpoint) *handlers {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := [2]string{profile, server}
