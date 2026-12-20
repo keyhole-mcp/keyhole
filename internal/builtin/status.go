@@ -169,7 +169,7 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string, head
 			`no approval dialog can be shown, so every call is denied; the user runs keyhole from a desktop session (on Linux: systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY, and zenity or kdialog installed), or sets approval.headless = "cli" in the keyhole config and restarts the daemon`
 	case f.NeedsApproval && !g.Approved && g.TimedOut && headless == "cli":
 		return StateNeedsApproval, g.LastError,
-			"nobody approved the last request in time; call it again, then ask the user to run keyhole approvals list and keyhole approve <id> in a terminal"
+			"nobody answered the last approval request in time; the next call asks again, as a dialog, or, where none can be shown, as a pending request: tell the user first, so they answer the dialog or, while the call waits, run keyhole approvals list and keyhole approve <id> in a terminal"
 	case f.NeedsApproval && !g.Approved && g.TimedOut:
 		return StateNeedsApproval, g.LastError,
 			"nobody answered the last approval dialog in time; the next call shows it again, so tell the user to watch for it"

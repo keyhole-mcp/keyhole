@@ -202,8 +202,9 @@ func TestStatusTimeoutInCLIMode(t *testing.T) {
 	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{MaxDenials: 3, TimedOut: true, LastError: "approval timed out after 1m0s"}}
 	st := statusFake(local, f)
 	st.headless = "cli"
-	s := one(t, st, "needs approval", "keyhole approve")
-	if strings.Contains(s.Next, "dialog") {
-		t.Fatalf("cli mode mentions a dialog: %q", s.Next)
+	// cli mode still shows a dialog first and queues only without a GUI.
+	s := one(t, st, "needs approval", "keyhole approve <id>")
+	if !strings.Contains(s.Next, "dialog") || !strings.Contains(s.Next, "while the call waits") || strings.Contains(s.Next, "call it again, then") {
+		t.Fatalf("next = %q", s.Next)
 	}
 }
