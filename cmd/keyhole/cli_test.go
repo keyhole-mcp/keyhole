@@ -575,3 +575,88 @@ func TestApplyOutGitFailureWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// mcpJSONServers returns the server entries of the project's .mcp.json.
+func (e *cliEnv) mcpJSONServers() map[string]map[string]any {
+	e.t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.project, ".mcp.json"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var f struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		e.t.Fatalf(".mcp.json: %v\n%s", err, b)
+	}
+	return f.MCPServers
+}
+
+func TestApplyWithoutSpecEmitsOnlyBuiltin(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	out, errs, err := e.run("apply", "--project", e.project)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errs)
+	}
+	if !strings.HasPrefix(out, "✓ keyhole  http://127.0.0.1:") {
+		t.Fatalf("out = %q", out)
+	}
+	srv := e.mcpJSONServers()
+	kh, ok := srv["keyhole"]
+	if len(srv) != 1 || !ok || !strings.HasSuffix(kh["url"].(string), "/keyhole/mcp") ||
+		!strings.Contains(string(mustJSON(t, kh["headers"])), "Bearer ") {
+		t.Fatalf(".mcp.json servers = %v", srv)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, "keyhole.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("keyhole.json created: %v", err)
+	}
+	gi, err := os.ReadFile(filepath.Join(e.project, ".gitignore"))
+	if err != nil || !strings.Contains(string(gi), ".mcp.json") {
+		t.Fatalf(".gitignore = %q, %v", gi, err)
+	}
+}
+
+func TestApplyExplicitMissingInFails(t *testing.T) {
+	e := newCLIEnv(t)
+	_, _, err := e.run("apply", "--project", e.project, "--in", filepath.Join(e.project, "nope.json"))
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "read spec") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestApplyEmitsBuiltinNextToServers(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, errs, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatalf("apply: %v\n%s", err, errs)
+	}
+	srv := e.mcpJSONServers()
+	if _, ok := srv["gh"]; !ok || len(srv) != 2 {
+		t.Fatalf(".mcp.json servers = %v", srv)
+	}
+	if _, ok := srv["keyhole"]; !ok {
+		t.Fatalf(".mcp.json servers = %v", srv)
+	}
+}
+
+func TestApplyReservedNameExit1(t *testing.T) {
+	e := newCLIEnv(t)
+	if err := os.WriteFile(filepath.Join(e.project, "keyhole.json"), []byte(`{"mcpServers":{"keyhole":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := e.run("apply", "--project", e.project)
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

@@ -32,7 +32,7 @@ func newApplyCmd() *cobra.Command {
 	}
 	cf.add(cmd, true)
 	cmd.Flags().StringVar(&hname, "harness", "claude-code", "harness to write: claude-code or codex")
-	cmd.Flags().StringVar(&in, "in", "", "spec file (default: <project>/keyhole.json)")
+	cmd.Flags().StringVar(&in, "in", "", "spec file (default: <project>/keyhole.json; if that is missing, the project has no servers besides keyhole)")
 	cmd.Flags().StringVar(&out, "out", "", "harness config file to write (default: the harness's project file)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite entries not managed by keyhole")
 	return cmd
@@ -47,16 +47,21 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	if err != nil {
 		return err
 	}
-	if in == "" {
+	defaulted := in == ""
+	if defaulted {
 		in = filepath.Join(project, "keyhole.json")
 	}
-	data, err := os.ReadFile(in)
-	if err != nil {
+	var f spec.File
+	// Without keyhole.json the project has no servers of its own yet: apply
+	// still emits the built-in keyhole server, which helps write the file.
+	switch data, err := os.ReadFile(in); {
+	case defaulted && errors.Is(err, os.ErrNotExist):
+	case err != nil:
 		return fmt.Errorf("read spec: %w", err)
-	}
-	f, err := spec.Parse(data)
-	if err != nil {
-		return err
+	default:
+		if f, err = spec.Parse(data); err != nil {
+			return err
+		}
 	}
 	if err := f.Validate(); err != nil {
 		return fmt.Errorf("invalid %s: %w", filepath.Base(in), err)
