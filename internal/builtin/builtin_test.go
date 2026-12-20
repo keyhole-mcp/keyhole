@@ -115,8 +115,8 @@ func TestToolsListed(t *testing.T) {
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
 	}
-	if strings.Join(names, ",") != "validate" {
-		t.Fatalf("tools = %v, want [validate]", names)
+	if strings.Join(names, ",") != "bootstrap,validate" {
+		t.Fatalf("tools = %v, want [bootstrap validate]", names)
 	}
 }
 

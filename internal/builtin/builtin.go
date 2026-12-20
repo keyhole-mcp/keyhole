@@ -38,6 +38,12 @@ func New(profileID string, st State) *Server {
 	s := &Server{profile: profileID, st: st,
 		srv: mcp.NewServer(&mcp.Implementation{Name: "keyhole", Version: version.Version}, nil)}
 	mcp.AddTool(s.srv, &mcp.Tool{
+		Name: "bootstrap",
+		Description: "How to set up keyhole in this project: the keyhole.json format, secret reference syntax " +
+			"and which schemes this daemon has enabled, examples, the servers already applied, and the workflow " +
+			"(you write references only, call validate, the user runs keyhole apply and approves).",
+	}, s.bootstrap)
+	mcp.AddTool(s.srv, &mcp.Tool{
 		Name: "validate",
 		Description: "Check a keyhole.json you have written, before the user runs `keyhole apply`: " +
 			"parses and validates it as apply does, checks reference schemes against the enabled providers " +
