@@ -53,7 +53,13 @@ type StatusOutput struct {
 	ProjectDir string         `json:"projectDir"`
 	Applied    time.Time      `json:"applied" jsonschema:"when keyhole.json was last applied; later edits are not visible until keyhole apply"`
 	Servers    []ServerStatus `json:"servers"`
+	Note       string         `json:"note" jsonschema:"status shows the applied keyhole.json"`
+
+	HeadlessMeaning string `json:"headlessMeaning" jsonschema:"what approval.headless means for a request without a GUI"`
+	Next            string `json:"next,omitempty" jsonschema:"what to do next when the project has no servers"`
 }
+
+const statusNote = "Changes to keyhole.json take effect only after the user runs keyhole apply; status shows the applied spec."
 
 // Provider is an enabled reference scheme and its config table.
 type Provider struct {
@@ -85,7 +91,11 @@ func (s *Server) status(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.C
 	}
 	have := s.st.Schemes()
 	out := StatusOutput{Version: version.Version, Providers: []Provider{}, Headless: s.st.Headless(),
-		ProjectDir: p.ProjectDir, Applied: p.Applied, Servers: []ServerStatus{}}
+		ProjectDir: p.ProjectDir, Applied: p.Applied, Servers: []ServerStatus{}, Note: statusNote}
+	out.HeadlessMeaning = headlessMeaning(out.Headless)
+	if len(p.Spec.MCPServers) == 0 {
+		out.Next = "no servers besides this one; call bootstrap to set some up."
+	}
 	for _, sc := range have {
 		out.Providers = append(out.Providers, Provider{Scheme: sc, Table: config.ProviderTable(sc)})
 	}
@@ -190,15 +200,15 @@ func ceilSecond(d time.Duration) time.Duration {
 func statusText(out StatusOutput) *mcp.CallToolResult {
 	var b strings.Builder
 	fmt.Fprintf(&b, "keyhole %s, project %s, keyhole.json last applied %s.\n", out.Version, out.ProjectDir, out.Applied.Format(time.RFC3339))
-	b.WriteString("Changes to keyhole.json take effect only after the user runs keyhole apply; status shows the applied spec.\n")
+	fmt.Fprintf(&b, "%s\n", out.Note)
 	var ps []string
 	for _, p := range out.Providers {
 		ps = append(ps, fmt.Sprintf("%s ([providers.%s])", p.Scheme, p.Table))
 	}
 	fmt.Fprintf(&b, "Enabled reference schemes: %s.\n", orNone(strings.Join(ps, ", ")))
-	fmt.Fprintf(&b, "Approvals: a dialog first; without a GUI, approval.headless = %q (%s).\n", out.Headless, headlessMeaning(out.Headless))
-	if len(out.Servers) == 0 {
-		b.WriteString("No servers besides this one; call bootstrap to set some up.\n")
+	fmt.Fprintf(&b, "Approvals: a dialog first; without a GUI, approval.headless = %q (%s).\n", out.Headless, out.HeadlessMeaning)
+	if out.Next != "" {
+		fmt.Fprintf(&b, "Next: %s\n", out.Next)
 	}
 	for _, s := range out.Servers {
 		fmt.Fprintf(&b, "\n%s (%s", s.Name, s.Kind)

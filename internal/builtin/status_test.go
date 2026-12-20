@@ -218,3 +218,33 @@ func TestStatusTimeoutInCLIMode(t *testing.T) {
 		t.Fatalf("next = %q", s.Next)
 	}
 }
+
+// Clients that show only structuredContent must still get the apply
+// reminder, what approval.headless means and, without servers, the hint.
+func TestStatusStructuredHasGuidance(t *testing.T) {
+	for _, h := range []string{"cli", "deny"} {
+		st := statusFake(local, ServerFacts{})
+		st.headless = h
+		res := call(t, st, "status", map[string]any{})
+		out := structured[map[string]any](t, res)
+		note, _ := out["note"].(string)
+		hm, _ := out["headlessMeaning"].(string)
+		if !strings.Contains(note, "keyhole apply") || !strings.Contains(text(res), note) {
+			t.Errorf("%s: note = %q", h, note)
+		}
+		if hm != headlessMeaning(h) || !strings.Contains(text(res), hm) {
+			t.Errorf("%s: headlessMeaning = %q", h, hm)
+		}
+		if n, _ := out["next"].(string); n != "" {
+			t.Errorf("%s: next with servers = %q", h, n)
+		}
+	}
+	st := statusFake(local, ServerFacts{})
+	st.profile.Spec = spec.File{MCPServers: map[string]spec.Server{}}
+	st.facts = nil
+	res := call(t, st, "status", map[string]any{})
+	next, _ := structured[map[string]any](t, res)["next"].(string)
+	if !strings.Contains(next, "bootstrap") || !strings.Contains(text(res), next) {
+		t.Errorf("next without servers = %q", next)
+	}
+}
