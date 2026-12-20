@@ -1,6 +1,6 @@
 # 0016. OAuth sign-in through the approval gate
 
-Status: Accepted
+Status: Accepted, amended by 0019
 
 ## Context
 
@@ -15,7 +15,7 @@ OAuth sign-in (0015) opens a browser and connects one of the user's accounts to 
 - Sign-in times out after 5 minutes and gives the server status `error`; other servers are unaffected.
 - A request with no usable token fails fast: the harness gets an MCP error "sign-in required for <server>; run `keyhole apply`", the daemon logs a warning, and `keyhole status` and `keyhole apply` show the server as `sign-in required`. The daemon never opens a browser for a harness request.
 - When the token endpoint rejects a refresh token (`invalid_grant`), keyhole drops the server's tokens and records the state `refresh token rejected (expired, revoked or reused); signed out`. OAuth gives no way to tell these causes apart; reuse after rotation can mean the token was stolen. The state persists in daemon memory until the next successful sign-in: requests fail with it as their MCP error, the daemon logs it as a warning, and `keyhole status` and `keyhole apply` show it.
-- `keyhole auth logout <server>` deletes the server's tokens from memory and from the store (0017) and revokes them where the provider supports revocation. `keyhole status --flush-secrets` and the control API's approval revoke drop access tokens only: flush resets the token source of running OAuth connections so the next request refreshes, and revoke stops the backend as it does today. In both token store modes (0017) the refresh token survives them; only logout removes it.
+- `keyhole auth logout <server>` deletes the server's tokens from memory and from the store (0017) and revokes them where the provider supports revocation. `keyhole status --flush-secrets` and the control API's approval revoke drop access tokens only: flush resets the token source of running OAuth connections so the next request refreshes, and revoke stops the backend as it does today. In every token store mode (0017) the refresh token survives them; only logout removes it.
 
 ## Consequences
 
