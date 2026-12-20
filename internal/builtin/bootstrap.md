@@ -112,4 +112,4 @@ A database server shared across projects, its variables from a 1Password Environ
 
 ## When something fails
 
-If a call to one of this project's servers fails, or a server is missing, ask the user to run `keyhole apply` (after any change to `keyhole.json`) and to answer the approval dialog. Never retry a server the user has denied without asking them first.
+If a call to one of this project's servers fails, or a server is missing, call this server's `status` tool: it says what state each server is in and what to do next. Changes to `keyhole.json` need `keyhole apply` first. Never retry a server the user has denied without asking them first.
