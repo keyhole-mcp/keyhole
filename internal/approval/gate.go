@@ -149,6 +149,30 @@ func (g *Gate) ask(k key, p pair, r Request) error {
 	return nil
 }
 
+// GateState is what the gate knows about one request (profile, server, spec
+// hash and executable hash).
+type GateState struct {
+	Approved   bool // remembered approval
+	InFlight   bool // a dialog or CLI-queue entry is waiting for an answer
+	AutoDenied bool // denied too often: Check fails without asking
+	Denials    int  // denials of this exact request
+	MaxDenials int  // approval.max_denials; 0 means no limit
+}
+
+// State reports the gate's state for r without asking or changing anything.
+func (g *Gate) State(r Request) GateState {
+	k := key{r.Profile, r.Server, r.SpecHash, r.ExecSHA256}
+	p := pair{r.Profile, r.Server}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, approved := g.approved[k]
+	_, inflight := g.inflight[k]
+	return GateState{
+		Approved: approved, InFlight: inflight, Denials: g.denials[k], MaxDenials: g.max,
+		AutoDenied: g.max > 0 && (g.denials[k] >= g.max || g.pairDenials[p] >= g.max),
+	}
+}
+
 // List returns remembered approvals, ordered by profile, server, time.
 func (g *Gate) List() []Entry {
 	g.mu.Lock()
