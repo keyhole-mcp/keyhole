@@ -9,10 +9,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run; pushes to main are
+# never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # macOS minutes count 10x against the private repository's Actions
 # allowance, so draft pull requests run only the Linux legs; the macOS legs
 # run once the pull request is ready for review, and on main (which the
-# release workflow needs).
+# release workflow needs). ADR 0020.
 jobs:
   test:
     strategy:
@@ -57,9 +63,10 @@ jobs:
             sh .githooks/commit-msg "$RUNNER_TEMP/msg"
           done
 
-  # The release build on the same four runner/target legs as release.yml,
-  # with a snapshot version and no upload, so runner availability and the
-  # darwin/amd64 CGO cross-build are exercised before any release.
+  # The release build on the same four runner/target legs as release.yml
+  # (only the two Linux legs on a draft pull request), with a snapshot
+  # version and no upload, so runner availability and the darwin/amd64 CGO
+  # cross-build are exercised before any release.
   release-build:
     strategy:
       matrix:

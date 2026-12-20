@@ -7,7 +7,7 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0001](0001-semver-via-semantic-release.md) | SemVer via semantic-release, Conventional Commits and git hooks | Accepted |
 | [0002](0002-explicit-scheme-references.md) | Explicit scheme references, no bare variables | Accepted |
 | [0003](0003-pluggable-providers-native-1password.md) | Pluggable providers; native 1Password integration | Accepted |
-| [0004](0004-release-builds-native-cgo.md) | Release builds on native runners with CGO | Accepted, amended by [0018](0018-draft-first-immutable-releases.md) |
+| [0004](0004-release-builds-native-cgo.md) | Release builds on native runners with CGO | Accepted, amended by [0018](0018-draft-first-immutable-releases.md), [0020](0020-macos-ci-only-on-ready-pull-requests.md) |
 | [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted, amended by [0016](0016-oauth-sign-in-through-approval-gate.md) |
 | [0006](0006-approvals-in-memory-only.md) | Approvals held in memory only | Accepted |
 | [0007](0007-protocol-aware-proxy.md) | Protocol-aware proxy with elicitation translation | Accepted |
@@ -23,3 +23,4 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0017](0017-oauth-refresh-tokens-in-1password.md) | OAuth refresh tokens in 1Password | Accepted |
 | [0018](0018-draft-first-immutable-releases.md) | Draft-first releases for immutable GitHub Releases | Accepted |
 | [0019](0019-oauth-token-write-back-and-recovery.md) | OAuth token write-back and recovery | Accepted |
+| [0020](0020-macos-ci-only-on-ready-pull-requests.md) | macOS CI legs only on ready pull requests | Accepted |
