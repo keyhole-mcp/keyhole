@@ -660,3 +660,15 @@ func mustJSON(t *testing.T, v any) []byte {
 	}
 	return b
 }
+
+func TestApplyWithoutSpecSaysSo(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	_, errs, err := e.run("apply", "-q", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errs, "no keyhole.json") || !strings.Contains(errs, "built-in keyhole server") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}

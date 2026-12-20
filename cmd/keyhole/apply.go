@@ -56,6 +56,8 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	// still emits the built-in keyhole server, which helps write the file.
 	switch data, err := os.ReadFile(in); {
 	case defaulted && errors.Is(err, os.ErrNotExist):
+		// Also with -q: a missing file removes every server applied before.
+		fmt.Fprintf(cmd.ErrOrStderr(), "no keyhole.json in %s: applying only the built-in keyhole server (any servers applied before are removed)\n", project)
 	case err != nil:
 		return fmt.Errorf("read spec: %w", err)
 	default:
