@@ -88,6 +88,9 @@ func TestApplyEmptySpecServesBuiltin(t *testing.T) {
 	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "validate"}) {
 		t.Fatalf("tools = %v", got)
 	}
+	if ins := cs.InitializeResult().Instructions; !strings.Contains(ins, "bootstrap") {
+		t.Fatalf("instructions over HTTP = %q", ins)
+	}
 	if n := len(e.appr.AskedList()); n != 0 {
 		t.Fatalf("approver asked %d times for the built-in server", n)
 	}

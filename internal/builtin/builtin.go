@@ -33,13 +33,22 @@ type Server struct {
 	srv     *mcp.Server
 }
 
+// Instructions tell the agent, before it has loaded any tool, that keyhole
+// manages this project's MCP servers and how to change them.
+const Instructions = "This project's MCP servers are managed by keyhole. To add, change or remove an MCP server, " +
+	"call this server's bootstrap tool and edit keyhole.json in the project root, with secret references instead of values; " +
+	"then call validate, and the user runs keyhole apply. Never edit .mcp.json or .codex/config.toml and never run " +
+	"claude mcp add: keyhole apply generates those files and overwrites changes to them, and secrets never go in them."
+
 // New builds the built-in server of profileID.
 func New(profileID string, st State) *Server {
 	s := &Server{profile: profileID, st: st,
-		srv: mcp.NewServer(&mcp.Implementation{Name: "keyhole", Version: version.Version}, nil)}
+		srv: mcp.NewServer(&mcp.Implementation{Name: "keyhole", Version: version.Version},
+			&mcp.ServerOptions{Instructions: Instructions})}
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name: "bootstrap",
-		Description: "How to set up keyhole in this project: the keyhole.json format, secret reference syntax " +
+		Description: "Call this before adding, changing or removing an MCP server in this project. " +
+			"Returns how to set up keyhole here: the keyhole.json format, secret reference syntax " +
 			"and which schemes this daemon has enabled, examples, the servers already applied, and the workflow " +
 			"(you write references only, call validate, the user runs keyhole apply and approves).",
 	}, s.bootstrap)

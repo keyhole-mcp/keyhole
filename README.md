@@ -357,7 +357,7 @@ Generated harness files are ignored by git (and `apply` warns when git tracks on
 
 ### Built-in keyhole server
 
-Every project also gets a server named `keyhole`, served by the daemon itself, which gives the agent two read-only tools:
+Every project also gets a server named `keyhole`, served by the daemon itself. Its instructions, which agents such as Claude Code read before loading any tool, say that keyhole manages the project's MCP servers: to change them, the agent calls `bootstrap` and edits `keyhole.json`, and never edits `.mcp.json` or `.codex/config.toml` or runs `claude mcp add`. It gives the agent two read-only tools:
 
 - `bootstrap`: how to write `keyhole.json` (format, reference syntax, which providers this daemon has enabled, examples), the servers the project already has, and the workflow.
 - `validate`: checks a `keyhole.json` the agent wrote before you run `keyhole apply`. It reports what `apply` would reject, references whose provider is not enabled, commands not on the daemon's `PATH`, and which servers `apply` would add, change or remove and show an approval dialog for.

@@ -43,8 +43,8 @@ func (f *fakeState) LookPath(file string) (string, error) {
 
 func newFake() *fakeState { return &fakeState{schemes: []string{"keyring"}} }
 
-// call runs one tool of a built-in server through an in-memory MCP session.
-func call(t *testing.T, st State, tool string, args any) *mcp.CallToolResult {
+// session connects a client to a built-in server through in-memory transports.
+func session(t *testing.T, st State) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	ct, stt := mcp.NewInMemoryTransports()
@@ -58,7 +58,13 @@ func call(t *testing.T, st State, tool string, args any) *mcp.CallToolResult {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	return cs
+}
+
+// call runs one tool of a built-in server through an in-memory MCP session.
+func call(t *testing.T, st State, tool string, args any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := session(t, st).CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,5 +117,28 @@ func TestToolsListed(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "bootstrap,validate" {
 		t.Fatalf("tools = %v, want [bootstrap validate]", names)
+	}
+}
+
+// Claude Code puts server instructions in the system prompt even while it
+// defers the tools, so they are how an agent learns to use keyhole.
+func TestInstructionsSteerToBootstrap(t *testing.T) {
+	ins := session(t, newFake()).InitializeResult().Instructions
+	for _, w := range []string{"managed by keyhole", "bootstrap", "keyhole.json", ".mcp.json", ".codex/config.toml", "claude mcp add", "keyhole apply"} {
+		if !strings.Contains(ins, w) {
+			t.Errorf("instructions lack %q: %q", w, ins)
+		}
+	}
+}
+
+func TestBootstrapDescriptionSaysWhen(t *testing.T) {
+	res, err := session(t, newFake()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range res.Tools {
+		if tl.Name == "bootstrap" && !strings.HasPrefix(tl.Description, "Call this before adding, changing or removing an MCP server") {
+			t.Errorf("bootstrap description = %q", tl.Description)
+		}
 	}
 }
