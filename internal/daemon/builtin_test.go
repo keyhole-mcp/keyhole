@@ -91,6 +91,17 @@ func TestApplyEmptySpecServesBuiltin(t *testing.T) {
 	if ins := cs.InitializeResult().Instructions; !strings.Contains(ins, "bootstrap") {
 		t.Fatalf("instructions over HTTP = %q", ins)
 	}
+	// Clients on 2025 protocol versions use the stateful initialize path.
+	old, err := mcp.NewClient(&mcp.Implementation{Name: "daemon-test", Version: "0"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: st.URL, HTTPClient: &http.Client{Transport: headerRT(st.Headers)}},
+		&mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Close() })
+	if ins := old.InitializeResult().Instructions; old.InitializeResult().ProtocolVersion != "2025-11-25" || !strings.Contains(ins, "bootstrap") {
+		t.Fatalf("2025-11-25: version %q, instructions %q", old.InitializeResult().ProtocolVersion, ins)
+	}
 	if n := len(e.appr.AskedList()); n != 0 {
 		t.Fatalf("approver asked %d times for the built-in server", n)
 	}

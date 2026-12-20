@@ -124,10 +124,14 @@ func TestToolsListed(t *testing.T) {
 // defers the tools, so they are how an agent learns to use keyhole.
 func TestInstructionsSteerToBootstrap(t *testing.T) {
 	ins := session(t, newFake()).InitializeResult().Instructions
-	for _, w := range []string{"managed by keyhole", "bootstrap", "keyhole.json", ".mcp.json", ".codex/config.toml", "claude mcp add", "keyhole apply"} {
+	for _, w := range []string{"managed by keyhole", "bootstrap", "keyhole.json", ".mcp.json", ".codex/config.toml", "claude mcp add", "codex mcp add", "keyhole apply", "bypass keyhole's approval"} {
 		if !strings.Contains(ins, w) {
 			t.Errorf("instructions lack %q: %q", w, ins)
 		}
+	}
+	// apply merges only its own entries, so it overwrites nothing else.
+	if strings.Contains(ins, "overwrite") {
+		t.Errorf("instructions claim apply overwrites the harness file: %q", ins)
 	}
 }
 
