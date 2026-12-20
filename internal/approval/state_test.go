@@ -21,7 +21,9 @@ func TestGateStateInFlight(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
-	_ = <-done
+	if err := <-done; err == nil {
+		t.Fatal("cancelled check succeeded")
+	}
 	deadline = time.Now().Add(5 * time.Second)
 	for g.State(r).InFlight {
 		if time.Now().After(deadline) {
