@@ -136,7 +136,7 @@ keyhole service status
 
 - Linux: writes `$XDG_CONFIG_HOME/systemd/user/keyhole.service` (default `~/.config/systemd/user`) and runs `systemctl --user enable --now keyhole.service`.
 - macOS: writes `~/Library/LaunchAgents/io.github.mahe-fi.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`.
-- Reinstalling restarts the service so a new binary or `PATH` takes effect.
+- Reinstalling restarts the service so a new binary, `PATH` or config takes effect.
 - The absolute entries of the `PATH` of the shell that runs `install` (empty and relative entries are dropped) are stored in the service, because service managers start with a minimal `PATH` and stdio backends such as `npx` or `uvx` would not be found. Reinstall after changing your `PATH`. `install` refuses an executable path or `PATH` containing control characters.
 - On Linux the approval dialog needs `DISPLAY` or `WAYLAND_DISPLAY` in the systemd user environment. keyhole reads that environment (`systemctl --user show-environment`) at each dialog, so it works even when the service starts before the desktop session. Most desktops export these variables at login. If they are missing, `install` prints `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`; run it (or add it to your session startup). keyhole does not need a restart afterwards.
 
@@ -145,6 +145,8 @@ keyhole service status
 ## Configure providers
 
 The daemon reads `$XDG_CONFIG_HOME/keyhole/config.toml` (default `~/.config/keyhole/config.toml`) on Linux and `~/Library/Application Support/keyhole/config.toml` on macOS; `--config <path>` selects another file. A missing file means the defaults. The file never contains secrets, and unknown keys are an error.
+
+The daemon reads the file only when it starts, so restart it after a change: run `keyhole service install` again for the installed service, or stop and rerun `keyhole daemon`. `keyhole secret test` reads the file itself each time it runs, so it can succeed while the running daemon still has the old settings.
 
 ```toml
 listen = "127.0.0.1:7317"       # loopback only: 127.0.0.0/8, ::1 or localhost
@@ -390,7 +392,7 @@ This mode gives no protection against an unsandboxed agent, which can run the sa
 - `keyhole daemon is not running`: start it with `keyhole service install` (or `keyhole daemon` in a terminal). Check `systemctl --user status keyhole` (Linux) or `~/Library/Logs/keyhole.log` (macOS).
 - No approval dialog and a "no GUI" error: neither the systemd user environment nor the daemon's own environment has `DISPLAY` or `WAYLAND_DISPLAY`. Run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY` in your desktop session; the next dialog uses it without restarting keyhole. If neither `zenity` nor `kdialog` is found, install one from your distribution's packages: keyhole only uses them from root-owned system directories (`/usr/bin`, `/bin`, `/usr/local/bin`, `/run/current-system/sw/bin`), never from `PATH`, and the error names the directories it searched. A copy in your home directory is ignored. On a headless machine use `approval.headless = "cli"`.
 - Harness reports a connection timeout on first use: the approval dialog was still open. Answer it faster or raise Claude Code's MCP server startup timeout (e.g. `MCP_TIMEOUT=90000 claude`, milliseconds); for Codex raise `startup_timeout_sec`.
-- Port in use: another process holds `listen`. Change `listen` in the config and run `keyhole apply` again so the emitted URLs change.
+- Port in use: another process holds `listen`. Change `listen` in the config, restart the daemon (`keyhole service install`, or rerun `keyhole daemon`), then run `keyhole apply` again so the emitted URLs change.
 - A server is `denied` after repeated denials: run `keyhole approvals revoke <server>` in the project to reset its denial counters, then `keyhole apply` to ask again.
 - A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry a `backend start failed` warning with the `server`, `profile` and error (repeats of the same error are dropped for 30 s), and each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
 - `apply` reports `error: server "x": command "y" not found`, or a backend is not found after a `PATH` change: the daemon resolves commands with the `PATH` captured at `keyhole service install`, not your shell's. Run `keyhole service install` again, or use an absolute `command`.
