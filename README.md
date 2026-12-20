@@ -6,6 +6,66 @@ keyhole is a user daemon plus a client CLI in one binary. A project commits a `k
 
 Supported platforms: Linux and macOS (amd64, arm64).
 
+## Quick start
+
+A project with two authenticated servers: GitHub's MCP server run locally with a token from 1Password, and a remote server that takes a bearer token from the OS keyring. Each step links to its full section.
+
+1. **Install and start the daemon at login** ([Install](#install)):
+
+   ```
+   go install github.com/mahe-fi/keyhole/cmd/keyhole@latest
+   keyhole service install
+   ```
+
+   On Linux, if `install` prints a `systemctl --user import-environment ...` line, run it, or the approval dialog cannot appear.
+
+2. **Enable 1Password** in the daemon config, `~/.config/keyhole/config.toml` on Linux or `~/Library/Application Support/keyhole/config.toml` on macOS ([Configure providers](#configure-providers)). The OS keyring is enabled by default.
+
+   ```toml
+   [providers.onepassword]
+   enabled = true
+   auth = "desktop"
+   account = "my-account-name"
+   ```
+
+3. **Store and check your secrets.** `secret test` prints only the value's size.
+
+   ```
+   keyhole secret set docs-token
+   keyhole secret test '${keyring:docs-token}'
+   keyhole secret test '${op://Engineering/GitHub/token}'
+   ```
+
+4. **Write `keyhole.json`** in the project root and commit it ([keyhole.json](#keyholejson)). It holds references only.
+
+   ```json
+   {
+     "mcpServers": {
+       "github": {
+         "command": "github-mcp-server",
+         "args": ["stdio"],
+         "env": { "GITHUB_TOKEN": "${op://Engineering/GitHub/token}" }
+       },
+       "docs": {
+         "type": "http",
+         "url": "https://mcp.example.com/mcp",
+         "headers": { "Authorization": "Bearer ${keyring:docs-token}" }
+       }
+     }
+   }
+   ```
+
+5. **Apply it and start the harness** ([Usage](#usage)):
+
+   ```
+   keyhole apply                   # Codex: keyhole apply --harness codex
+   MCP_TIMEOUT=90000 claude
+   ```
+
+   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes a gitignored `.mcp.json` with local URLs and an endpoint token. `MCP_TIMEOUT` gives Claude Code time to wait for a dialog on its first connection.
+
+Run `keyhole apply` again whenever `keyhole.json` changes. Approvals live only in the daemon's memory, so the dialogs come back after the daemon restarts or you log in again.
+
 ## What keyhole guarantees
 
 **Always, even if the agent is not sandboxed:**
@@ -217,6 +277,16 @@ References:
 References are allowed in `env`, `args`, `url` and `headers`. A reference that cannot be resolved marks that server failed with an error naming the reference. Resolved values are never scanned for further references. Put secrets in `env`, not `args`: resolved arguments are part of the process command line, which every local user can read through `/proc/<pid>/cmdline` and `ps` (on Linux unless `/proc` is mounted with `hidepid`), sandbox or not.
 
 Server names match `^[A-Za-z0-9_-]{1,64}$`. Children get a minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and the names in `env.inherit`), then `envFrom`, then `env`; the daemon's environment is never passed wholesale.
+
+### Sharing keyhole.json with a team
+
+Everyone who clones the project resolves the same references against their own password manager, so a reference works only for someone who has a secret under exactly that name:
+
+- `${op://Vault/Item/field}`: a vault shared with the team (for example `Engineering`) gives everyone the same path. A personal vault holds a different item for each person, and its name can differ between account types, so agree on the vault and item names when you reference one.
+- `${op-env:...}`: everyone needs access to the same 1Password Environment.
+- `${keyring:<account>}`: each person runs `keyhole secret set <account>` once, with the account name the file uses. List those names in the project's own setup notes.
+
+`apply` does not resolve references, so it still reports `✓` for a server whose secret is missing. The server fails when the harness first connects, with an error naming the reference; the other servers still work. Check each reference beforehand with `keyhole secret test '<ref>'`.
 
 ## Usage
 
