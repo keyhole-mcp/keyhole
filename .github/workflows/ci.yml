@@ -48,7 +48,8 @@ jobs:
             # On main, compare with the last release: that is what
             # semantic-release would release, so a docs-only push after an
             # unreleased (or failed) code change still runs everything.
-            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$AFTER" 2>/dev/null) || code true
+            tag=$(git tag --merged "$AFTER" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1) || code true
+            [ -n "$tag" ] || code true
             range="$tag..$AFTER"
           fi
           # Documentation is Markdown anywhere and everything under
