@@ -362,7 +362,7 @@ Every project also gets a server named `keyhole`, served by the daemon itself, w
 - `bootstrap`: how to write `keyhole.json` (format, reference syntax, which providers this daemon has enabled, examples), the servers the project already has, and the workflow.
 - `validate`: checks a `keyhole.json` the agent wrote before you run `keyhole apply`. It reports what `apply` would reject, references whose provider is not enabled, commands not on the daemon's `PATH`, and which servers `apply` would add, change or remove and show an approval dialog for.
 
-It starts no process and resolves no secret, so it needs no approval. It never checks whether a secret exists, changes nothing, and sees only this project: its server names and the reference strings in its `keyhole.json`, never a value.
+It starts no process and resolves no secret, so it needs no approval. It never checks whether a secret exists, changes nothing, and sees only this project: its server names and the reference strings in its `keyhole.json`, never a value. `validate` does tell the agent whether a command is on the daemon's `PATH` and whether an executable exists at an absolute path it names, which a sandbox might otherwise hide.
 
 ### direnv and setup scripts
 

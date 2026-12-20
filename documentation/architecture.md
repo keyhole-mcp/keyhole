@@ -416,7 +416,7 @@ flowchart TB
 - Secrets are resolved only for user-approved specs, via the GUI gate. The gate covers every local server, with or without references, so a process that reaches the control socket cannot make the daemon spawn a command without a dialog. With `approval.headless = "cli"` it can approve pending requests itself.
 - The harness file holds no secrets.
 - With 1Password desktop auth, other processes cannot read the vault without 1Password's per-app authorization.
-- The endpoint token also opens the profile's built-in `keyhole` server, which shows this profile's server names, reference strings and the diff of a draft spec against the stored one: nothing secret, and nothing of other profiles.
+- The endpoint token also opens the profile's built-in `keyhole` server, which shows this profile's server names, reference strings and the diff of a draft spec against the stored one: nothing secret, and nothing of other profiles. Its `validate` also tells the caller whether a command name is on the daemon's PATH and whether an executable file exists at an absolute path, which a same-user process could learn anyway, but a sandboxed agent otherwise might not.
 - The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other users and keeps one project's harness from calling another project's endpoint by accident. It does not stop a process of the same user, which can read every token from the state file (see the table below). The data plane binds loopback only and checks Host and Origin against DNS rebinding.
 
 A determined same-UID, unsandboxed attacker can defeat any user-space daemon. In particular:
