@@ -143,7 +143,7 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string, head
 			fmt.Sprintf("the user enables [providers.%s] in the keyhole daemon config and restarts the daemon", config.ProviderTable(ref.Scheme))
 	case f.RequestErr != "" && !strings.ContainsRune(sv.Command, '/'):
 		return StateFailing, f.RequestErr,
-			"the daemon cannot start this command; a bare command name is looked up on the daemon's PATH (the installed service uses the PATH saved by keyhole service install, a daemon started in a terminal uses that terminal's, and either can differ from your shell's): use an absolute command in keyhole.json, or the user runs keyhole service install again from a shell whose PATH has it"
+			"the daemon cannot start this command; a bare command name is looked up on the daemon's PATH (the installed service uses the PATH saved by keyhole service install, a daemon started with keyhole daemon uses the PATH it was started with, and either can differ from your shell's): use an absolute command in keyhole.json, or the user, from a shell whose PATH has it, runs keyhole service install again or restarts keyhole daemon"
 	case f.RequestErr != "":
 		return StateFailing, f.RequestErr,
 			"the daemon cannot use this command: check that the path in keyhole.json exists and is an executable file the user can read"

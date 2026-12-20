@@ -193,7 +193,7 @@ func TestStatusRequestErrorNotOnPath(t *testing.T) {
 func TestStatusRequestErrorBareCommand(t *testing.T) {
 	f := ServerFacts{RequestErr: `server "s": exec: "npx": executable file not found in $PATH`}
 	s := one(t, statusFake(spec.Server{Command: "npx"}, f), "failing", "")
-	for _, w := range []string{"daemon's PATH", "keyhole service install", "terminal"} {
+	for _, w := range []string{"daemon's PATH", "keyhole service install", "restarts keyhole daemon"} {
 		if !strings.Contains(s.Next, w) {
 			t.Errorf("next %q does not mention %q", s.Next, w)
 		}
