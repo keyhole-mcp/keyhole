@@ -161,6 +161,9 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string, head
 	case g.InFlight && f.PendingID != "":
 		return StateWaiting, "an approval request is waiting in the CLI queue",
 			fmt.Sprintf("ask the user to run keyhole approve %s (or keyhole deny %s) in a terminal", f.PendingID, f.PendingID)
+	case g.InFlight && headless == "cli":
+		return StateWaiting, "an approval dialog is open, or the request waits in the CLI queue behind an earlier one",
+			"ask the user to answer the approval dialog or, without a GUI, to run keyhole approvals list in a terminal and approve or deny the pending requests"
 	case g.InFlight:
 		return StateWaiting, "an approval dialog is open", "ask the user to answer the approval dialog"
 	case g.AutoDenied:

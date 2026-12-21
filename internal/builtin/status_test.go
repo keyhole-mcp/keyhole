@@ -75,7 +75,17 @@ func TestStatusNeedsApproval(t *testing.T) {
 
 func TestStatusWaitingForApproval(t *testing.T) {
 	f := ServerFacts{NeedsApproval: true, Gate: approval.GateState{InFlight: true, MaxDenials: 3}}
-	one(t, statusFake(local, f), "waiting for approval", "answer the approval dialog")
+	st := statusFake(local, f)
+	st.headless = "deny"
+	if s := one(t, st, "waiting for approval", "answer the approval dialog"); strings.Contains(s.Next, "keyhole approvals list") {
+		t.Fatalf("deny mode points to the CLI queue: %q", s.Next)
+	}
+	// In cli mode without a pending id of its own, the request is either
+	// shown in a dialog or waits behind another request in the CLI queue.
+	s := one(t, statusFake(local, f), "waiting for approval", "keyhole approvals list")
+	if !strings.Contains(s.Next, "approval dialog") || !strings.Contains(s.Message, "CLI queue") {
+		t.Fatalf("%+v", s)
+	}
 	f.PendingID = "ab12"
 	one(t, statusFake(local, f), "waiting for approval", "keyhole approve ab12")
 }
