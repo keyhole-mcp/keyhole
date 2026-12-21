@@ -149,3 +149,29 @@ func TestProviderTable(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationsDefaultOn(t *testing.T) {
+	c, err := Load(write(t, "listen = \"127.0.0.1:9\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Notifications.Desktop {
+		t.Error("notifications.desktop defaults to false")
+	}
+}
+
+func TestNotificationsOff(t *testing.T) {
+	c, err := Load(write(t, "[notifications]\ndesktop = false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Notifications.Desktop {
+		t.Error("notifications.desktop = false was ignored")
+	}
+}
+
+func TestNotificationsUnknownKey(t *testing.T) {
+	if _, err := Load(write(t, "[notifications]\nfoo = 1\n")); err == nil {
+		t.Fatal("unknown key in [notifications] accepted")
+	}
+}

@@ -218,6 +218,9 @@ elicitation = "10m"             # parked elicitation requests expire
 [approval]
 headless = "deny"               # "deny" or "cli"
 max_denials = 3                 # auto-deny after this many denials
+
+[notifications]
+desktop = true                  # desktop notifications for security events; false: log and keyhole status only
 ```
 
 ### OS keyring

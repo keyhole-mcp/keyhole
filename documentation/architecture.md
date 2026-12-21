@@ -178,7 +178,7 @@ Still exposed: root, backend environments (sandbox tier), swap (use encrypted sw
 - `cmd/keyhole`: single binary with a cobra root command (`--version`); one file per subcommand. `keyhole daemon` installs a JSON `slog` handler on stderr at `log_level` as the process default logger, so every package logs JSON.
 - `internal/version`: build version injected with ldflags.
 - `internal/paths`: platform config, state and runtime directories.
-- `internal/config`: daemon TOML config with defaults and validation.
+- `internal/config`: daemon TOML config with defaults and validation. `[notifications] desktop` (default true) turns desktop notifications for security events on or off; the event list and log lines stay either way.
 - `internal/subst`: parses and expands `${scheme:ref}` secret references (single pass, `$${` escape).
 - `internal/spec`: `keyhole.json` model (parse, validate, canonical hash of the unresolved spec) and `Resolve`, which expands references and builds the child environment (allowlisted daemon env, then `envFrom`, then `env`). `Resolved` prints only a secret-free summary.
 
