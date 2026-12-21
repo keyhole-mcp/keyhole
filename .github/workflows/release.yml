@@ -80,15 +80,21 @@ jobs:
             export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
           fi
           sh scripts/build-release.sh "$VERSION" "${{ matrix.os }}" "${{ matrix.arch }}"
+      - name: Check the packages
+        if: matrix.os == 'linux'
+        run: sh scripts/check-packages.sh "$VERSION" "${{ matrix.arch }}"
       # The release is still a draft here, so assets can be replaced on a rerun.
       - name: Upload to draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "v$VERSION" \
-            "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz" \
-            "keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz.sha256" \
-            --clobber
+          set -eu
+          name="keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}"
+          exts=tar.gz
+          if [ "${{ matrix.os }}" = linux ]; then exts="tar.gz deb rpm"; fi
+          set --
+          for e in $exts; do set -- "$@" "$name.$e" "$name.$e.sha256"; done
+          gh release upload "v$VERSION" "$@" --clobber
 
   publish:
     needs: [release, build]
@@ -113,12 +119,14 @@ jobs:
           fi
           missing=0
           for t in linux_amd64 linux_arm64 darwin_arm64 darwin_amd64; do
-            for f in "keyhole_${VERSION}_${t}.tar.gz" "keyhole_${VERSION}_${t}.tar.gz.sha256"; do
+            exts=tar.gz
+            case $t in linux_*) exts="tar.gz deb rpm" ;; esac
+            for e in $exts; do for f in "keyhole_${VERSION}_${t}.$e" "keyhole_${VERSION}_${t}.$e.sha256"; do
               if ! echo "$view" | jq -e --arg f "$f" '.assets | map(.name) | index($f)' >/dev/null; then
                 echo "missing asset: $f" >&2
                 missing=1
               fi
-            done
+            done; done
           done
           [ "$missing" -eq 0 ] || exit 1
           echo "RELEASE_ID=$(echo "$view" | jq -r .databaseId)" >> "$GITHUB_ENV"
