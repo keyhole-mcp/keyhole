@@ -56,7 +56,6 @@ jobs:
       # Build provenance attestations (actions/attest).
       id-token: write
       attestations: write
-      artifact-metadata: write
     strategy:
       matrix:
         include:

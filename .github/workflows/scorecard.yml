@@ -2,7 +2,9 @@
 # repositories. Its API accepts the published results only if this workflow
 # keeps to its rules: no top-level env or defaults, no write permissions at
 # the workflow level, id-token only in this job, and only the actions below
-# in it.
+# in it. Upstream's example also sets a top-level `cache-mode: none`; it is
+# left out because actionlint does not know the key yet, and no step here
+# uses the cache.
 name: Scorecard
 on:
   # For the Branch-Protection check; only the default branch is supported.
@@ -38,6 +40,9 @@ jobs:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
+          # A rejected publish fails the run instead of leaving the badge
+          # stale; network errors and API outages still only warn.
+          fail_on_publish_error: true
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

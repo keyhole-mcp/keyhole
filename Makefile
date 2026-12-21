@@ -24,8 +24,13 @@ test-integration:
 lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
+# Checks the code built for Linux and for macOS: govulncheck analyses only
+# the files of the target OS. Built for the host first, since GOOS=darwin
+# would also apply to building the tool.
 vulncheck:
-	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+	GOBIN=$(CURDIR)/bin go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+	GOOS=linux bin/govulncheck ./...
+	GOOS=darwin bin/govulncheck ./...
 
 fmt:
 	git ls-files -z --cached --others --exclude-standard '*.go' ':!vendor' | xargs -0 gofmt -w

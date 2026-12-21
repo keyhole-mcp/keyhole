@@ -6,8 +6,7 @@ fail-on-scopes: [runtime, development, unknown]
 # Permissive licenses only. The keyhole binary today uses MIT, ISC,
 # BSD-2-Clause, BSD-3-Clause and Apache-2.0 (golang.org/x and protobuf add
 # Google's patent grant; the MCP Go SDK's documentation is CC-BY-4.0). The
-# rest appear only in the release tooling under release/, which is never
-# shipped.
+# rest appear in the release tooling under release/, which is never shipped.
 allow-licenses:
   - Apache-2.0
   - BSD-2-Clause
@@ -17,11 +16,15 @@ allow-licenses:
   - LicenseRef-scancode-google-patent-license-golang
   - CC-BY-4.0
   - 0BSD
-  - Artistic-2.0
   - BlueOak-1.0.0
-  - CC-BY-3.0
   - CC0-1.0
-  - JSON
   - PSF-2.0
   - Python-2.0
   - Unlicense
+# Release-tooling packages under licenses that are not on the list
+# (Artistic-2.0, CC-BY-3.0, JSON), allowed by name rather than for every
+# dependency.
+allow-dependencies-licenses:
+  - pkg:npm/npm
+  - pkg:npm/spdx-exceptions
+  - pkg:npm/normalize-package-data

@@ -78,7 +78,7 @@ Update this section whenever a package or directory is added or removed.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
 - `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync).
 - `make vendor`: `go mod tidy && go mod vendor`.
-- `make vulncheck`: govulncheck, pinned by `GOVULNCHECK_VERSION` in the Makefile.
+- `make vulncheck`: govulncheck for the Linux and the macOS build, pinned by `GOVULNCHECK_VERSION` in the Makefile.
 - `make fmt`: gofmt the tree (excluding `vendor/`).
 - `make hooks-test`: test the commit-msg hook.
 - `make licenses-test`: test `scripts/third-party-licenses.sh`.
@@ -136,7 +136,7 @@ Update this section whenever a package or directory is added or removed.
 - Dependencies are vendored (ADR 0013). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
 - Never hand-edit `vendor/`. CI fails if `vendor/` differs from `go.mod`/`go.sum`.
 - `go.mod`: the `go` directive is major.minor only (`go 1.27`); the exact toolchain is the `toolchain` directive (`toolchain go1.27.5`). CI's setup-go reads the `toolchain` line. Bump the toolchain there, never in the `go` line.
-- A new dependency needs a license file in its module root and a license in the allowlist of `.github/dependency-review-config.yml` (permissive licenses only). The release build fails when `scripts/third-party-licenses.sh` finds a module without a license file, and dependency review fails a pull request that adds a license outside the allowlist (ADR 0024).
+- A new dependency needs a license file in its vendored directory and a license in the allowlist of `.github/dependency-review-config.yml` (permissive licenses; `allow-dependencies-licenses` names the few release-tooling packages under others). The release build fails when `scripts/third-party-licenses.sh` finds a module without a license file, and dependency review fails a pull request that adds a license outside the allowlist (ADR 0024).
 - Dependabot opens weekly grouped update pull requests for Go modules (it runs `go mod vendor` itself), GitHub Actions and `release/` (`.github/dependabot.yml`). They go through the review process like any other change: review `go.mod`/`go.sum`, the lockfile or the pins, and the release notes of what was bumped, especially across a major version. Dependabot does not see the tool versions pinned in the Makefile and `scripts/build-release.sh` (golangci-lint, govulncheck, nfpm); bump those by hand.
 
 ## Node (release tooling only)
@@ -157,7 +157,7 @@ Update this section whenever a package or directory is added or removed.
 - Prefer official `actions/*` actions. Do not add wrapper actions that install unpinned packages at run time; pin such tools in a lockfile instead.
 - When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
 - Workflows besides CI and release: `vulncheck.yml` runs govulncheck on pull requests, pushes to `main` and weekly; `dependency-review.yml` checks the dependencies a pull request adds or updates for vulnerabilities and licenses; `scorecard.yml` runs OpenSSF Scorecard on `main` and weekly and publishes its results (the README badge). `scorecard.yml` must keep to the Scorecard API's rules, or its results are rejected: no top-level `env` or `defaults`, no workflow-level write permissions, `id-token: write` only in the analysis job, and in that job only `actions/checkout`, `actions/upload-artifact`, `github/codeql-action/upload-sarif` and `ossf/scorecard-action`. Dependency review and Scorecard skip themselves while the repository is private.
-- The release build attests build provenance for each tarball and package with `actions/attest` (ADR 0024), which needs the job's `id-token`, `attestations` and `artifact-metadata` write permissions.
+- The release build attests build provenance for each tarball and package with `actions/attest` (ADR 0024), which needs the job's `id-token` and `attestations` write permissions.
 
 ## Review process
 
