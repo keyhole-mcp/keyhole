@@ -48,11 +48,16 @@ tar -C "$stage/$name" -czf "$name.tar.gz" .
 checksum "$name.tar.gz"
 
 [ "$os" = linux ] || exit 0
+for p in deb rpm; do rm -f "$name.$p" "$name.$p.sha256"; done
+if ! command -v objdump >/dev/null 2>&1; then
+	echo "warning: objdump not found (install binutils); skipping the .deb and .rpm packages" >&2
+	exit 0
+fi
 # The packages depend on the newest glibc symbol version the binary uses,
 # so a package manager refuses to install it where it cannot start.
 glibc=$(objdump -T "$stage/$name/keyhole" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
 if [ -z "$glibc" ]; then
-	echo "warning: the binary links no glibc symbols (CGO off, or objdump missing); skipping the .deb and .rpm packages" >&2
+	echo "warning: the binary links no glibc symbols (built with CGO off); skipping the .deb and .rpm packages" >&2
 	exit 0
 fi
 mkdir "$stage/pkg" "$stage/pkg/doc"
@@ -61,7 +66,6 @@ for f in README.md LICENSE; do
 	if [ -f "$stage/$name/$f" ]; then cp "$stage/$name/$f" "$stage/pkg/doc/"; fi
 done
 for p in deb rpm; do
-	rm -f "$name.$p"
 	KEYHOLE_VERSION=$version KEYHOLE_ARCH=$arch KEYHOLE_STAGE=$stage/pkg KEYHOLE_GLIBC=$glibc \
 		CGO_ENABLED=0 GOOS= GOARCH= GOFLAGS= go run "$NFPM" package \
 		--config packaging/nfpm.yaml --packager "$p" --target "$name.$p" >&2

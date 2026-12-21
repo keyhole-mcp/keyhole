@@ -50,6 +50,7 @@ if [ -f "$work/tar/LICENSE" ]; then
 /usr/share/doc/keyhole/LICENSE"
 fi
 want_files=$(printf '%s\n' "$want_files" | sort)
+command -v objdump >/dev/null 2>&1 || { echo "check-packages: objdump not found (install binutils)" >&2; exit 1; }
 glibc=$(objdump -T "$work/tar/keyhole" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
 [ -n "$glibc" ] || err "the binary links no glibc symbols; release packages need a CGO build"
 
