@@ -119,7 +119,7 @@ Details: [documentation/architecture.md](documentation/architecture.md#threat-mo
 go install github.com/keyhole-mcp/keyhole/cmd/keyhole@latest
 ```
 
-Releases up to v1.2.0 used the module path `github.com/mahe-fi/keyhole`; later releases install only from the path above.
+Releases up to v1.2.0 used the module path `github.com/mahe-fi/keyhole`; later releases install only from the path above. `go install github.com/mahe-fi/keyhole/cmd/keyhole@v1.2.0` still installs v1.2.0.
 
 `go install` needs `CGO_ENABLED=1` and a C compiler for the 1Password desktop-app integration; without CGO that auth mode is unavailable. Release tarballs for linux and darwin (amd64, arm64) are built natively with CGO enabled and need nothing extra. To build from a checkout:
 
