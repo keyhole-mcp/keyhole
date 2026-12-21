@@ -139,7 +139,7 @@ keyhole service status
 ```
 
 - Linux: writes `$XDG_CONFIG_HOME/systemd/user/keyhole.service` (default `~/.config/systemd/user`) and runs `systemctl --user enable --now keyhole.service`.
-- macOS: writes `~/Library/LaunchAgents/io.github.keyhole-mcp.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`. `install` and `uninstall` also unload and remove the agent `io.github.mahe-fi.keyhole` that releases up to v1.2.0 installed, so the two never run side by side.
+- macOS: writes `~/Library/LaunchAgents/io.github.keyhole-mcp.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`.
 - Reinstalling restarts the service so a new binary, `PATH` or config takes effect.
 - The absolute entries of the `PATH` of the shell that runs `install` (empty and relative entries are dropped) are stored in the service, because service managers start with a minimal `PATH` and stdio backends such as `npx` or `uvx` would not be found. Reinstall after changing your `PATH`. `install` refuses an executable path or `PATH` containing control characters.
 - On Linux the approval dialog needs `DISPLAY` or `WAYLAND_DISPLAY` in the systemd user environment. keyhole reads that environment (`systemctl --user show-environment`) at each dialog, so it works even when the service starts before the desktop session. Most desktops export these variables at login. If they are missing, `install` prints `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`; run it (or add it to your session startup). keyhole does not need a restart afterwards.

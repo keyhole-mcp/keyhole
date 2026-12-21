@@ -294,111 +294,34 @@ func TestStatusSystemd(t *testing.T) {
 const plistLabel = "gui/501/io.github.keyhole-mcp.keyhole"
 const lcPrint = "launchctl print " + plistLabel
 
-// The LaunchAgent label before the repository moved to the keyhole-mcp org.
-const legacyTarget = "gui/501/io.github.mahe-fi.keyhole"
-const legacyBootout = "launchctl bootout " + legacyTarget
-
-// notLoadedLegacy makes the legacy bootout fail as launchctl does for an
-// agent that is not loaded.
-func notLoadedLegacy(f *fakeSys) *fakeSys {
-	if f.failing == nil {
-		f.failing = map[string]bool{}
-	}
-	f.failing[legacyBootout] = true
-	f.failMsg = "Boot-out failed: 3: No such process"
-	return f
-}
-
 func TestInstallLaunchd(t *testing.T) {
 	plist := filepath.Join(t.TempDir(), "LaunchAgents", "io.github.keyhole-mcp.keyhole.plist")
 	// Fresh: not loaded.
-	f := notLoadedLegacy(&fakeSys{failing: map[string]bool{lcPrint: true}})
+	f := &fakeSys{failing: map[string]bool{lcPrint: true}}
 	if err := installLaunchd(501, plist, []byte("v1"), f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{legacyBootout, lcPrint, "launchctl bootstrap gui/501 " + plist}
+	want := []string{lcPrint, "launchctl bootstrap gui/501 " + plist}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("fresh calls = %q", f.calls)
 	}
 	// Loaded, unchanged: kickstart.
-	f = notLoadedLegacy(&fakeSys{})
+	f = &fakeSys{}
 	if err := installLaunchd(501, plist, []byte("v1"), f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{legacyBootout, lcPrint, "launchctl kickstart -k " + plistLabel}
+	want = []string{lcPrint, "launchctl kickstart -k " + plistLabel}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("unchanged calls = %q", f.calls)
 	}
 	// Loaded, changed: bootout then bootstrap.
-	f = notLoadedLegacy(&fakeSys{})
+	f = &fakeSys{}
 	if err := installLaunchd(501, plist, []byte("v2"), f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{legacyBootout, lcPrint, "launchctl bootout " + plistLabel, "launchctl bootstrap gui/501 " + plist}
+	want = []string{lcPrint, "launchctl bootout " + plistLabel, "launchctl bootstrap gui/501 " + plist}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("changed calls = %q", f.calls)
-	}
-}
-
-func TestInstallLaunchdMigratesLegacyAgent(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "LaunchAgents")
-	plist := filepath.Join(dir, "io.github.keyhole-mcp.keyhole.plist")
-	legacy := filepath.Join(dir, "io.github.mahe-fi.keyhole.plist")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// Legacy agent loaded with its plist: unloaded and removed before the
-	// new agent starts, so the two never run side by side.
-	_ = os.WriteFile(legacy, []byte("old"), 0o644)
-	var hint bytes.Buffer
-	f := &fakeSys{failing: map[string]bool{lcPrint: true}}
-	if err := installLaunchd(501, plist, []byte("v1"), f.opts(&hint)); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{legacyBootout, lcPrint, "launchctl bootstrap gui/501 " + plist}
-	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
-		t.Fatalf("calls = %q", f.calls)
-	}
-	if exists(legacy) {
-		t.Error("legacy plist still present")
-	}
-	if !strings.Contains(hint.String(), "io.github.mahe-fi.keyhole") {
-		t.Errorf("hint = %q, want it to name the removed legacy agent", hint.String())
-	}
-
-	// Legacy plist left over but the agent is not loaded: still removed.
-	_ = os.WriteFile(legacy, []byte("old"), 0o644)
-	f = notLoadedLegacy(&fakeSys{})
-	if err := installLaunchd(501, plist, []byte("v1"), f.opts(nil)); err != nil {
-		t.Fatal(err)
-	}
-	if exists(legacy) {
-		t.Error("legacy plist still present when not loaded")
-	}
-
-	// Nothing legacy: no hint.
-	hint.Reset()
-	f = notLoadedLegacy(&fakeSys{})
-	if err := installLaunchd(501, plist, []byte("v1"), f.opts(&hint)); err != nil {
-		t.Fatal(err)
-	}
-	if hint.Len() != 0 {
-		t.Errorf("hint = %q, want none without a legacy agent", hint.String())
-	}
-
-	// Legacy bootout fails otherwise: the install stops before touching the
-	// new agent, and the legacy plist is kept.
-	_ = os.WriteFile(legacy, []byte("old"), 0o644)
-	f = &fakeSys{failing: map[string]bool{legacyBootout: true}, failMsg: "permission denied"}
-	if err := installLaunchd(501, plist, []byte("v2"), f.opts(nil)); err == nil {
-		t.Fatal("want error")
-	}
-	if strings.Join(f.calls, "|") != legacyBootout {
-		t.Fatalf("calls after failed legacy bootout = %q", f.calls)
-	}
-	if !exists(legacy) {
-		t.Error("legacy plist removed despite failure")
 	}
 }
 
@@ -406,18 +329,18 @@ func TestUninstallAndStatusLaunchd(t *testing.T) {
 	plist := filepath.Join(t.TempDir(), "k.plist")
 	_ = os.WriteFile(plist, []byte("p"), 0o644)
 	bootout := "launchctl bootout " + plistLabel
-	f := notLoadedLegacy(&fakeSys{})
+	f := &fakeSys{}
 	if err := uninstallLaunchd(501, plist, f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.calls, "|") != bootout+"|"+legacyBootout {
+	if strings.Join(f.calls, "|") != bootout {
 		t.Fatalf("calls = %q", f.calls)
 	}
 	if _, err := os.Stat(plist); !errors.Is(err, os.ErrNotExist) {
 		t.Error("plist still present")
 	}
 	// Not loaded is tolerated.
-	f = notLoadedLegacy(&fakeSys{failing: map[string]bool{bootout: true}})
+	f = &fakeSys{failing: map[string]bool{bootout: true}, failMsg: "Boot-out failed: 3: No such process"}
 	if err := uninstallLaunchd(501, plist, f.opts(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -434,29 +357,5 @@ func TestUninstallAndStatusLaunchd(t *testing.T) {
 	s, err := statusLaunchd(501, plist, f.opts(nil))
 	if err != nil || !strings.Contains(s, "not loaded") {
 		t.Errorf("status = %q, %v", s, err)
-	}
-}
-
-func TestUninstallLaunchdRemovesLegacyAgent(t *testing.T) {
-	dir := t.TempDir()
-	plist := filepath.Join(dir, "io.github.keyhole-mcp.keyhole.plist")
-	legacy := filepath.Join(dir, "io.github.mahe-fi.keyhole.plist")
-	_ = os.WriteFile(plist, []byte("p"), 0o644)
-	_ = os.WriteFile(legacy, []byte("old"), 0o644)
-	f := &fakeSys{}
-	if err := uninstallLaunchd(501, plist, f.opts(nil)); err != nil {
-		t.Fatal(err)
-	}
-	if exists(plist) || exists(legacy) {
-		t.Error("plists still present")
-	}
-	// A failing legacy bootout is reported and keeps the legacy plist.
-	_ = os.WriteFile(legacy, []byte("old"), 0o644)
-	f = &fakeSys{failing: map[string]bool{legacyBootout: true}, failMsg: "permission denied"}
-	if err := uninstallLaunchd(501, plist, f.opts(nil)); err == nil {
-		t.Fatal("want error")
-	}
-	if !exists(legacy) {
-		t.Error("legacy plist removed despite failure")
 	}
 }

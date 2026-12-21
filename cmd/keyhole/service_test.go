@@ -39,13 +39,7 @@ func TestServiceCommands(t *testing.T) {
 		}
 		return nil
 	}
-	serviceUninstall = func(o service.Options) error {
-		calls = append(calls, "uninstall")
-		if o.Hint == nil {
-			t.Error("uninstall: Hint writer not set")
-		}
-		return nil
-	}
+	serviceUninstall = func(service.Options) error { calls = append(calls, "uninstall"); return nil }
 	serviceStatus = func(service.Options) (string, error) { return "keyhole.service: active\n", nil }
 
 	run := func(args ...string) (string, string, error) {
