@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/control"
-	"github.com/mahe-fi/keyhole/internal/testutil"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
 
 // fakeSvc records calls and returns scripted results.
@@ -222,7 +222,7 @@ func TestClientDaemonDown(t *testing.T) {
 		if !errors.Is(err, control.ErrDaemonDown) {
 			t.Fatalf("not ErrDaemonDown: %v", err)
 		}
-		want := "keyhole daemon is not running (socket " + p + "). Start it with: keyhole service install  (or: systemctl --user start keyhole / launchctl kickstart gui/$UID/io.github.mahe-fi.keyhole)"
+		want := "keyhole daemon is not running (socket " + p + "). Start it with: keyhole service install  (or: systemctl --user start keyhole / launchctl kickstart gui/$UID/io.github.keyhole-mcp.keyhole)"
 		if err.Error() != want || !strings.Contains(err.Error(), "keyhole service install") {
 			t.Fatalf("message %q", err)
 		}

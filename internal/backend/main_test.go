@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/testutil"
+	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
 
 // TestMain removes the test server build when the tests are done.

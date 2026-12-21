@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/control"
 )
 
 func TestOpsRejectedAfterClose(t *testing.T) {

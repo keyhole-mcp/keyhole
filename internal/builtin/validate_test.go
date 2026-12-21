@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 func validate(t *testing.T, st State, doc string) (ValidateOutput, string) {

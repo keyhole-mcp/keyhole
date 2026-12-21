@@ -12,7 +12,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 // Entry is one endpoint to emit.

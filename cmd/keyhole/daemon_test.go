@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/config"
 )
 
 func TestDaemonLoggerIsDefaultJSONWithLevel(t *testing.T) {

@@ -16,7 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/testserver/server"
+	"github.com/keyhole-mcp/keyhole/internal/testserver/server"
 )
 
 func main() {

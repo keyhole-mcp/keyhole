@@ -19,8 +19,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/spec"
-	"github.com/mahe-fi/keyhole/internal/version"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/version"
 )
 
 // terminateDuration is the stdio shutdown grace period before SIGTERM.

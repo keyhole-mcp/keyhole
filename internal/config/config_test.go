@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/subst"
+	"github.com/keyhole-mcp/keyhole/internal/subst"
 )
 
 func write(t *testing.T, s string) string {

@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/control"
-	"github.com/mahe-fi/keyhole/internal/harness"
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 func newApplyCmd() *cobra.Command {

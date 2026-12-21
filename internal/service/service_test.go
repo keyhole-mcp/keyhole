@@ -140,7 +140,7 @@ func TestRenderPlist(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{
-		"<string>io.github.mahe-fi.keyhole</string>",
+		"<string>io.github.keyhole-mcp.keyhole</string>",
 		"<string>/opt/a&amp;b/&lt;keyhole&gt;</string>",
 		"<string>daemon</string>",
 		"<key>RunAtLoad</key>", "<key>KeepAlive</key>",
@@ -291,11 +291,11 @@ func TestStatusSystemd(t *testing.T) {
 	}
 }
 
-const plistLabel = "gui/501/io.github.mahe-fi.keyhole"
+const plistLabel = "gui/501/io.github.keyhole-mcp.keyhole"
 const lcPrint = "launchctl print " + plistLabel
 
 func TestInstallLaunchd(t *testing.T) {
-	plist := filepath.Join(t.TempDir(), "LaunchAgents", "io.github.mahe-fi.keyhole.plist")
+	plist := filepath.Join(t.TempDir(), "LaunchAgents", "io.github.keyhole-mcp.keyhole.plist")
 	// Fresh: not loaded.
 	f := &fakeSys{failing: map[string]bool{lcPrint: true}}
 	if err := installLaunchd(501, plist, []byte("v1"), f.opts(nil)); err != nil {

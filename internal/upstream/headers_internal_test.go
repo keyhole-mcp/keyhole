@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
 )
 
 type recordRT struct{ got *http.Request }

@@ -10,11 +10,11 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/secrets"
-	"github.com/mahe-fi/keyhole/internal/secrets/keyring"
-	"github.com/mahe-fi/keyhole/internal/secrets/onepassword"
-	"github.com/mahe-fi/keyhole/internal/subst"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/secrets/keyring"
+	"github.com/keyhole-mcp/keyhole/internal/secrets/onepassword"
+	"github.com/keyhole-mcp/keyhole/internal/subst"
 )
 
 // Replaced by tests.

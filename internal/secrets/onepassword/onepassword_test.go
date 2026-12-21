@@ -12,9 +12,9 @@ import (
 
 	sdk "github.com/1password/onepassword-sdk-go"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/secrets"
-	"github.com/mahe-fi/keyhole/internal/subst"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/subst"
 )
 
 type fakeAPI struct {

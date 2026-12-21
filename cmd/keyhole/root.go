@@ -8,13 +8,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/control"
-	"github.com/mahe-fi/keyhole/internal/paths"
-	"github.com/mahe-fi/keyhole/internal/version"
+	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/paths"
+	"github.com/keyhole-mcp/keyhole/internal/version"
 
 	// Register the harness emitters.
-	_ "github.com/mahe-fi/keyhole/internal/harness/claudecode"
-	_ "github.com/mahe-fi/keyhole/internal/harness/codex"
+	_ "github.com/keyhole-mcp/keyhole/internal/harness/claudecode"
+	_ "github.com/keyhole-mcp/keyhole/internal/harness/codex"
 )
 
 // defaultDirs resolves the platform directories; tests replace it.

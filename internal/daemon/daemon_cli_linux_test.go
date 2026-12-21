@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/control"
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 // noGUI runs the daemon's own approver with a dialog that reports ErrNoGUI,

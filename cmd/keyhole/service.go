@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/service"
+	"github.com/keyhole-mcp/keyhole/internal/service"
 )
 
 // Test seams.

@@ -3,7 +3,7 @@
 ## Project overview
 
 keyhole is a Go MCP proxy daemon with a client CLI in the same binary. It resolves `${scheme:ref}` secret references from password managers (1Password, OS keyring) after a GUI approval, runs or proxies MCP servers, and exposes per-project profiles as local Streamable HTTP endpoints.
-Module: `github.com/mahe-fi/keyhole`. Platforms: linux and darwin (amd64, arm64) only.
+Module: `github.com/keyhole-mcp/keyhole`. Platforms: linux and darwin (amd64, arm64) only.
 Design rationale lives in [documentation/adr/](documentation/adr/README.md); current architecture in [documentation/architecture.md](documentation/architecture.md).
 
 ## Setup

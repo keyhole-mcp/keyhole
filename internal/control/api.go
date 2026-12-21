@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/backend"
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 // Server statuses in an ApplyResponse.
@@ -111,7 +111,7 @@ var ErrDaemonDown = errors.New("keyhole daemon is not running")
 type daemonDownError struct{ path string }
 
 func (e daemonDownError) Error() string {
-	return "keyhole daemon is not running (socket " + e.path + "). Start it with: keyhole service install  (or: systemctl --user start keyhole / launchctl kickstart gui/$UID/io.github.mahe-fi.keyhole)"
+	return "keyhole daemon is not running (socket " + e.path + "). Start it with: keyhole service install  (or: systemctl --user start keyhole / launchctl kickstart gui/$UID/io.github.keyhole-mcp.keyhole)"
 }
 
 func (daemonDownError) Is(target error) bool { return target == ErrDaemonDown }

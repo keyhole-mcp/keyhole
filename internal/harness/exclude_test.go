@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/harness"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
 )
 
 func needGit(t *testing.T) {

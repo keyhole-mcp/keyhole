@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/config"
 )
 
 var (

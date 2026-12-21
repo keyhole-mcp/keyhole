@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/testutil"
+	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
 
 // TestMain removes the keyhole and test server builds when the tests are

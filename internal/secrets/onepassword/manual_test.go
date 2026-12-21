@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/config"
 )
 
 // Run by hand with a real 1Password account:

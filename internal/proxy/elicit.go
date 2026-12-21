@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/backend"
 )
 
 // inputID is the key of the one input request a parked call returns.

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/subst"
+	"github.com/keyhole-mcp/keyhole/internal/subst"
 )
 
 type entry struct {

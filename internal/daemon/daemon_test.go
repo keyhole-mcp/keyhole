@@ -18,15 +18,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/control"
-	"github.com/mahe-fi/keyhole/internal/daemon"
-	"github.com/mahe-fi/keyhole/internal/paths"
-	"github.com/mahe-fi/keyhole/internal/profile"
-	"github.com/mahe-fi/keyhole/internal/secrets"
-	"github.com/mahe-fi/keyhole/internal/spec"
-	"github.com/mahe-fi/keyhole/internal/testutil"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/daemon"
+	"github.com/keyhole-mcp/keyhole/internal/paths"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
 
 const secretValue = "S3CRET-VALUE"

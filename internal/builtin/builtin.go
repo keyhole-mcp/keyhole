@@ -10,10 +10,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/spec"
-	"github.com/mahe-fi/keyhole/internal/subst"
-	"github.com/mahe-fi/keyhole/internal/version"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/subst"
+	"github.com/keyhole-mcp/keyhole/internal/version"
 )
 
 // State is the daemon state the built-in server may read. It must never

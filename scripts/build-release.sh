@@ -23,7 +23,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/$name"
 
 GOOS=$os GOARCH=$arch go build -trimpath \
-	-ldflags "-s -w -X github.com/mahe-fi/keyhole/internal/version.Version=$version" \
+	-ldflags "-s -w -X github.com/keyhole-mcp/keyhole/internal/version.Version=$version" \
 	-o "$stage/$name/keyhole" ./cmd/keyhole
 for f in README.md LICENSE; do
 	if [ -f "$f" ]; then cp "$f" "$stage/$name/"; fi

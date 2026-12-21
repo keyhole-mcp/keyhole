@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/profile"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
 )
 
 // callTimeout bounds every call except Apply, which waits on approval

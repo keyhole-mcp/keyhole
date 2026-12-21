@@ -1,4 +1,4 @@
-module github.com/mahe-fi/keyhole
+module github.com/keyhole-mcp/keyhole
 
 go 1.27
 

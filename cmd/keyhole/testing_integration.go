@@ -5,10 +5,10 @@ package main
 import (
 	"log/slog"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/daemon"
-	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/daemon"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
 )
 
 func init() { applyTesting = wireTesting }

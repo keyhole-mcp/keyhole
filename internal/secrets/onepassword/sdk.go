@@ -6,8 +6,8 @@ import (
 
 	sdk "github.com/1password/onepassword-sdk-go"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/version"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/version"
 )
 
 // sdkAPI wraps the real SDK client. It is exercised only by the manual test.
