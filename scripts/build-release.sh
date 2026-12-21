@@ -53,11 +53,15 @@ if ! command -v objdump >/dev/null 2>&1; then
 	echo "warning: objdump not found (install binutils); skipping the .deb and .rpm packages" >&2
 	exit 0
 fi
+if [ "$CGO_ENABLED" = 0 ]; then
+	echo "warning: built with CGO off; skipping the .deb and .rpm packages" >&2
+	exit 0
+fi
 # The packages depend on the newest glibc symbol version the binary uses,
 # so a package manager refuses to install it where it cannot start.
-glibc=$(objdump -T "$stage/$name/keyhole" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
+glibc=$(objdump -T "$stage/$name/keyhole" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
 if [ -z "$glibc" ]; then
-	echo "warning: the binary links no glibc symbols (built with CGO off); skipping the .deb and .rpm packages" >&2
+	echo "warning: objdump found no glibc symbol versions in the binary; skipping the .deb and .rpm packages" >&2
 	exit 0
 fi
 mkdir "$stage/pkg" "$stage/pkg/doc"
