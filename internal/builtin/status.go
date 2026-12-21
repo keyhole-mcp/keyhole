@@ -27,6 +27,7 @@ type ProfileInfo struct {
 // ServerFacts are the daemon's raw facts about one server of the profile.
 type ServerFacts struct {
 	RequestErr    string // building the approval request failed (e.g. command not found)
+	NotFound      bool   // RequestErr is a bare command not found on the daemon's PATH
 	NeedsApproval bool
 	Gate          approval.GateState
 	PendingID     string // CLI-queue id while waiting for `keyhole approve`, else ""
@@ -151,7 +152,7 @@ func deriveState(name string, sv spec.Server, f ServerFacts, have []string, head
 		ref, _ := missingRef(sv, have)
 		return StateNoProvider, MissingProvider(name, sv, have),
 			fmt.Sprintf("the user enables [providers.%s] in the keyhole daemon config and restarts the daemon", config.ProviderTable(ref.Scheme))
-	case f.RequestErr != "" && !strings.ContainsRune(sv.Command, '/'):
+	case f.RequestErr != "" && f.NotFound:
 		return StateFailing, f.RequestErr,
 			"the daemon cannot start this command; a bare command name is looked up on the daemon's PATH (the installed service uses the PATH saved by keyhole service install, a daemon started with keyhole daemon uses the PATH it was started with, and either can differ from your shell's): use an absolute command in keyhole.json, or the user, from a shell whose PATH has it, runs keyhole service install again or restarts keyhole daemon"
 	case f.RequestErr != "":

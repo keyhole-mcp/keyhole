@@ -416,3 +416,17 @@ func TestBuiltinStatusNoGUI(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+func TestBuiltinStatusCommandNotOnPath(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	f := spec.File{MCPServers: map[string]spec.Server{"srv": {Command: "keyhole-test-no-such-command"}}}
+	r, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	if s := out.Servers[0]; s.State != "failing" || !strings.Contains(s.Next, "daemon's PATH") {
+		t.Fatalf("%+v", s)
+	}
+}

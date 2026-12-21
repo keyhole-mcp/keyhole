@@ -114,7 +114,7 @@ func TestStatusFailing(t *testing.T) {
 }
 
 func TestStatusRequestError(t *testing.T) {
-	f := ServerFacts{RequestErr: `server "s": command "x" not found`}
+	f := ServerFacts{RequestErr: `server "s": command "x" not found`, NotFound: true}
 	s := one(t, statusFake(local, f), "failing", "PATH")
 	if s.Message != f.RequestErr {
 		t.Fatalf("%+v", s)
@@ -191,7 +191,7 @@ func TestStatusRequestErrorNotOnPath(t *testing.T) {
 }
 
 func TestStatusRequestErrorBareCommand(t *testing.T) {
-	f := ServerFacts{RequestErr: `server "s": exec: "npx": executable file not found in $PATH`}
+	f := ServerFacts{RequestErr: `server "s": exec: "npx": executable file not found in $PATH`, NotFound: true}
 	s := one(t, statusFake(spec.Server{Command: "npx"}, f), "failing", "")
 	for _, w := range []string{"daemon's PATH", "keyhole service install", "restarts keyhole daemon"} {
 		if !strings.Contains(s.Next, w) {
@@ -246,5 +246,14 @@ func TestStatusStructuredHasGuidance(t *testing.T) {
 	next, _ := structured[map[string]any](t, res)["next"].(string)
 	if !strings.Contains(next, "bootstrap") || !strings.Contains(text(res), next) {
 		t.Errorf("next without servers = %q", next)
+	}
+}
+
+// A bare command that is found but cannot be read is not a PATH problem.
+func TestStatusRequestErrorBareCommandFound(t *testing.T) {
+	f := ServerFacts{RequestErr: `server "s": open /usr/bin/npx: permission denied`}
+	s := one(t, statusFake(spec.Server{Command: "npx"}, f), "failing", "")
+	if strings.Contains(s.Next, "PATH") || !strings.Contains(s.Next, "executable file") {
+		t.Fatalf("next %q", s.Next)
 	}
 }

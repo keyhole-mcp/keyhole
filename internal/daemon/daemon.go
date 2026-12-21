@@ -467,7 +467,7 @@ func (b builtinState) Facts(id, name string, s spec.Server) builtin.ServerFacts 
 	}
 	r, err := approval.NewRequest(id, p.ProjectDir, name, s)
 	if err != nil {
-		f.RequestErr = err.Error()
+		f.RequestErr, f.NotFound = err.Error(), errors.Is(err, exec.ErrNotFound)
 		return f
 	}
 	f.NeedsApproval = r.NeedsApproval()
