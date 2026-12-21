@@ -10,3 +10,7 @@ node_modules/
 /.claude/worktrees/
 /keyhole_*.tar.gz
 /keyhole_*.tar.gz.sha256
+/keyhole_*.deb
+/keyhole_*.deb.sha256
+/keyhole_*.rpm
+/keyhole_*.rpm.sha256

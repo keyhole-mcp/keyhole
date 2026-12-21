@@ -138,6 +138,9 @@ jobs:
           name=keyhole_0.0.0-ci_${{ matrix.os }}_${{ matrix.arch }}
           tar -tzf "$name.tar.gz" | grep -qx './keyhole'
           test -s "$name.tar.gz.sha256"
+      - name: Check the packages
+        if: matrix.os == 'linux'
+        run: sh scripts/check-packages.sh 0.0.0-ci "${{ matrix.arch }}"
 
   links:
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 # 0018. Draft-first releases for immutable GitHub Releases
 
-Status: Accepted
+Status: Accepted, amended by 0023
 
 ## Context
 

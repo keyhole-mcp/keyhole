@@ -1,0 +1,37 @@
+# nfpm config for the .deb and .rpm packages; scripts/build-release.sh runs
+# nfpm with KEYHOLE_VERSION, KEYHOLE_ARCH (Go arch) and KEYHOLE_STAGE (the
+# directory holding the release binary and its docs) set.
+# No maintainer scripts and no service unit: `keyhole service install` sets
+# up the per-user service (ADR 0023).
+name: keyhole
+arch: ${KEYHOLE_ARCH}
+platform: linux
+version: ${KEYHOLE_VERSION}
+version_schema: semver
+release: "1"
+section: utils
+priority: optional
+maintainer: keyhole-mcp
+description: |-
+  MCP proxy daemon that resolves secret references after GUI approval.
+  keyhole resolves secret references from password managers (1Password,
+  OS keyring) after a GUI approval, runs or proxies MCP servers, and exposes
+  per-project profiles as local Streamable HTTP endpoints.
+vendor: keyhole-mcp
+homepage: https://github.com/keyhole-mcp/keyhole
+contents:
+  - src: ${KEYHOLE_STAGE}/keyhole
+    expand: true
+    dst: /usr/bin/keyhole
+    file_info:
+      mode: 0755
+  - src: ${KEYHOLE_STAGE}/doc/*
+    expand: true
+    dst: /usr/share/doc/keyhole/
+    file_info:
+      mode: 0644
+  # Owned by the package, so removing it leaves no empty directory behind.
+  - dst: /usr/share/doc/keyhole
+    type: dir
+    file_info:
+      mode: 0755

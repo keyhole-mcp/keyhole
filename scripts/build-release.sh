@@ -1,8 +1,14 @@
 #!/bin/sh
 # Build and package one release binary: build-release.sh <version> <os> <arch>
-# Writes keyhole_<version>_<os>_<arch>.tar.gz and a .sha256 file in the cwd.
+# Writes keyhole_<version>_<os>_<arch>.tar.gz in the cwd; for linux also
+# keyhole_<version>_linux_<arch>.deb and .rpm (packaging/nfpm.yaml). Each
+# file gets a .sha256 file next to it.
 # CGO is required for 1Password desktop-app auth; set CGO_ENABLED=0 to override.
 set -eu
+
+# nfpm, pinned exactly; `go run` verifies the module against go.sum's
+# checksum database.
+NFPM=github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
 
 [ $# -eq 3 ] || { echo "usage: $0 <version> <os> <arch>" >&2; exit 2; }
 version=$1 os=$2 arch=$3
@@ -29,10 +35,28 @@ for f in README.md LICENSE; do
 	if [ -f "$f" ]; then cp "$f" "$stage/$name/"; fi
 done
 
+checksum() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" >"$1.sha256"
+	else
+		shasum -a 256 "$1" >"$1.sha256"
+	fi
+	echo "$1"
+}
+
 tar -C "$stage/$name" -czf "$name.tar.gz" .
-if command -v sha256sum >/dev/null 2>&1; then
-	sha256sum "$name.tar.gz" >"$name.tar.gz.sha256"
-else
-	shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256"
-fi
-echo "$name.tar.gz"
+checksum "$name.tar.gz"
+
+[ "$os" = linux ] || exit 0
+mkdir "$stage/pkg" "$stage/pkg/doc"
+cp "$stage/$name/keyhole" "$stage/pkg/"
+for f in README.md LICENSE; do
+	if [ -f "$stage/$name/$f" ]; then cp "$stage/$name/$f" "$stage/pkg/doc/"; fi
+done
+for p in deb rpm; do
+	rm -f "$name.$p"
+	KEYHOLE_VERSION=$version KEYHOLE_ARCH=$arch KEYHOLE_STAGE=$stage/pkg \
+		CGO_ENABLED=0 GOOS= GOARCH= GOFLAGS= go run "$NFPM" package \
+		--config packaging/nfpm.yaml --packager "$p" --target "$name.$p" >&2
+	checksum "$name.$p"
+done

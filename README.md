@@ -115,13 +115,34 @@ Details: [documentation/architecture.md](documentation/architecture.md#threat-mo
 
 ## Install
 
+Each [release](https://github.com/keyhole-mcp/keyhole/releases/latest) has `.deb` and `.rpm` packages for Linux and tarballs for Linux and macOS, for amd64 and arm64, each with a `.sha256` file. They are built natively with CGO enabled, so the 1Password desktop-app integration works without anything extra. Asset names follow `keyhole_<version>_<os>_<arch>.<ext>`, with the version without its leading `v`; packages exist from the first release after v1.3.0.
+
+Debian and Ubuntu:
+
+```
+ARCH=amd64   # or arm64
+VERSION=$(curl -fsSL https://api.github.com/repos/keyhole-mcp/keyhole/releases/latest | sed -n 's/^ *"tag_name": *"v\([^"]*\)".*/\1/p')
+curl -fLO "https://github.com/keyhole-mcp/keyhole/releases/download/v$VERSION/keyhole_${VERSION}_linux_$ARCH.deb"
+curl -fLO "https://github.com/keyhole-mcp/keyhole/releases/download/v$VERSION/keyhole_${VERSION}_linux_$ARCH.deb.sha256"
+sha256sum -c "keyhole_${VERSION}_linux_$ARCH.deb.sha256"
+sudo apt install "./keyhole_${VERSION}_linux_$ARCH.deb"
+```
+
+Fedora and other RPM distributions: the same with `.rpm` and `sudo dnf install "./keyhole_${VERSION}_linux_$ARCH.rpm"`.
+
+The packages install `/usr/bin/keyhole` and the README under `/usr/share/doc/keyhole/`. They do not set up or restart the service (see [Run the daemon at login](#run-the-daemon-at-login)): after upgrading the package, restart a running service with `systemctl --user restart keyhole.service`, and run `keyhole service uninstall` before removing the package.
+
+macOS, or Linux without a package manager: download `keyhole_<version>_<os>_<arch>.tar.gz` and its `.sha256` file the same way, check it with `shasum -a 256 -c` (macOS) or `sha256sum -c`, and copy the `keyhole` binary from the archive to a directory on your `PATH`.
+
+With Go:
+
 ```
 go install github.com/keyhole-mcp/keyhole/cmd/keyhole@latest
 ```
 
 Releases up to v1.2.0 used the module path `github.com/mahe-fi/keyhole`; later releases install only from the path above. `go install github.com/mahe-fi/keyhole/cmd/keyhole@v1.2.0` still installs v1.2.0.
 
-`go install` needs `CGO_ENABLED=1` and a C compiler for the 1Password desktop-app integration; without CGO that auth mode is unavailable. Release tarballs for linux and darwin (amd64, arm64) are built natively with CGO enabled and need nothing extra. To build from a checkout:
+`go install` needs `CGO_ENABLED=1` and a C compiler for the 1Password desktop-app integration; without CGO that auth mode is unavailable. To build from a checkout:
 
 ```
 make build

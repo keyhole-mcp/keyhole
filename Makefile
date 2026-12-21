@@ -3,7 +3,7 @@ VERSION ?= dev
 GOLANGCI_LINT_VERSION := v2.16.0
 LDFLAGS := -X github.com/keyhole-mcp/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup vendor build test test-integration lint fmt hooks-test release-snapshot
+.PHONY: setup vendor build test test-integration lint fmt hooks-test release-snapshot packages-test
 
 setup:
 	git config core.hooksPath .githooks
@@ -31,3 +31,9 @@ hooks-test:
 
 release-snapshot:
 	sh scripts/build-release.sh 0.0.0-snapshot $$(go env GOOS) $$(go env GOARCH)
+
+# Linux only: builds the snapshot tarball, .deb and .rpm for the host
+# architecture and checks them (needs rpm, and dpkg-deb or ar).
+packages-test:
+	sh scripts/build-release.sh 0.0.0-snapshot linux $$(go env GOARCH)
+	sh scripts/check-packages.sh 0.0.0-snapshot $$(go env GOARCH)
