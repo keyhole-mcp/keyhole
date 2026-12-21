@@ -154,3 +154,26 @@ jobs:
         with:
           args: --offline --no-progress README.md AGENTS.md documentation/
           fail: true
+
+  # The one CI check the main ruleset requires. Matrix jobs report under
+  # their matrix names when they run, but as plain `test` and
+  # `release-build` when the changes job skips them, so they cannot be
+  # required by name. Fails when any job failed or was cancelled; skipped
+  # jobs count as passed. Every new job in this workflow goes into `needs`.
+  ci-ok:
+    needs: [changes, test, release-build, links]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: all jobs passed or were skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case $r in
+            success | skipped) ;;
+            *) exit 1 ;;
+            esac
+          done
