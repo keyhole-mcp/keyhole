@@ -6,7 +6,7 @@
 # CGO is required for 1Password desktop-app auth; set CGO_ENABLED=0 to override.
 set -eu
 
-# nfpm, pinned exactly; `go run` verifies the module against go.sum's
+# nfpm, pinned exactly; `go run` verifies the module against the Go
 # checksum database.
 NFPM=github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
 
@@ -48,6 +48,13 @@ tar -C "$stage/$name" -czf "$name.tar.gz" .
 checksum "$name.tar.gz"
 
 [ "$os" = linux ] || exit 0
+# The packages depend on the newest glibc symbol version the binary uses,
+# so a package manager refuses to install it where it cannot start.
+glibc=$(objdump -T "$stage/$name/keyhole" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
+if [ -z "$glibc" ]; then
+	echo "warning: the binary links no glibc symbols (CGO off, or objdump missing); skipping the .deb and .rpm packages" >&2
+	exit 0
+fi
 mkdir "$stage/pkg" "$stage/pkg/doc"
 cp "$stage/$name/keyhole" "$stage/pkg/"
 for f in README.md LICENSE; do
@@ -55,7 +62,7 @@ for f in README.md LICENSE; do
 done
 for p in deb rpm; do
 	rm -f "$name.$p"
-	KEYHOLE_VERSION=$version KEYHOLE_ARCH=$arch KEYHOLE_STAGE=$stage/pkg \
+	KEYHOLE_VERSION=$version KEYHOLE_ARCH=$arch KEYHOLE_STAGE=$stage/pkg KEYHOLE_GLIBC=$glibc \
 		CGO_ENABLED=0 GOOS= GOARCH= GOFLAGS= go run "$NFPM" package \
 		--config packaging/nfpm.yaml --packager "$p" --target "$name.$p" >&2
 	checksum "$name.$p"

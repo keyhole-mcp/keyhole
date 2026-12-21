@@ -1,6 +1,7 @@
 # nfpm config for the .deb and .rpm packages; scripts/build-release.sh runs
-# nfpm with KEYHOLE_VERSION, KEYHOLE_ARCH (Go arch) and KEYHOLE_STAGE (the
-# directory holding the release binary and its docs) set.
+# nfpm with KEYHOLE_VERSION, KEYHOLE_ARCH (Go arch), KEYHOLE_STAGE (the
+# directory holding the release binary and its docs) and KEYHOLE_GLIBC (the
+# newest glibc symbol version the binary uses) set.
 # No maintainer scripts and no service unit: `keyhole service install` sets
 # up the per-user service (ADR 0023).
 name: keyhole
@@ -35,3 +36,10 @@ contents:
     type: dir
     file_info:
       mode: 0755
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${KEYHOLE_GLIBC})
+  rpm:
+    depends:
+      - glibc >= ${KEYHOLE_GLIBC}

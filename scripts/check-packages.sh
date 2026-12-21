@@ -3,8 +3,9 @@
 # check-packages.sh <version> <arch>
 # Each .deb and .rpm must exist with a matching .sha256 file, carry the
 # release version and no maintainer scripts, and install exactly
-# /usr/bin/keyhole (byte-identical to the tarball's binary) and its docs.
-# Needs rpm, and dpkg-deb or ar.
+# /usr/bin/keyhole (byte-identical to the tarball's binary) and its docs,
+# and depend on the glibc version the binary needs.
+# Needs objdump, rpm, rpm2cpio, cpio, and dpkg-deb or ar.
 set -eu
 
 [ $# -eq 2 ] || { echo "usage: $0 <version> <arch>" >&2; exit 2; }
@@ -49,6 +50,8 @@ if [ -f "$work/tar/LICENSE" ]; then
 /usr/share/doc/keyhole/LICENSE"
 fi
 want_files=$(printf '%s\n' "$want_files" | sort)
+glibc=$(objdump -T "$work/tar/keyhole" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
+[ -n "$glibc" ] || err "the binary links no glibc symbols; release packages need a CGO build"
 
 # .deb
 case $arch in
@@ -69,6 +72,7 @@ field() { sed -n "s/^$1: //p" "$work/deb/control/control"; }
 [ "$(field Package)" = keyhole ] || err "deb Package = $(field Package)"
 [ "$(field Version)" = "$pkgversion-1" ] || err "deb Version = $(field Version), want $pkgversion-1"
 [ "$(field Architecture)" = "$debarch" ] || err "deb Architecture = $(field Architecture), want $debarch"
+[ "$(field Depends)" = "libc6 (>= $glibc)" ] || err "deb Depends = $(field Depends), want libc6 (>= $glibc)"
 for s in preinst postinst prerm postrm config triggers; do
 	[ ! -e "$work/deb/control/$s" ] || err "deb has maintainer script $s"
 done
@@ -86,6 +90,10 @@ q() { rpm -qp --nosignature --qf "$1" "$base.rpm" 2>/dev/null; }
 [ "$(q '%{VERSION}')" = "$pkgversion" ] || err "rpm Version = $(q '%{VERSION}'), want $pkgversion"
 [ "$(q '%{RELEASE}')" = 1 ] || err "rpm Release = $(q '%{RELEASE}'), want 1"
 [ "$(q '%{ARCH}')" = "$rpmarch" ] || err "rpm Arch = $(q '%{ARCH}'), want $rpmarch"
+requires=$(rpm -qp --nosignature --requires "$base.rpm" 2>/dev/null | grep -v '^rpmlib(')
+[ "$requires" = "glibc >= $glibc" ] || err "rpm requires:
+$requires
+want: glibc >= $glibc"
 scripts=$(rpm -qp --nosignature --scripts "$base.rpm" 2>/dev/null)
 [ -z "$scripts" ] || err "rpm has scriptlets:
 $scripts"

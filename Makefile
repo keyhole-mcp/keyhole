@@ -33,7 +33,8 @@ release-snapshot:
 	sh scripts/build-release.sh 0.0.0-snapshot $$(go env GOOS) $$(go env GOARCH)
 
 # Linux only: builds the snapshot tarball, .deb and .rpm for the host
-# architecture and checks them (needs rpm, and dpkg-deb or ar).
+# architecture and checks them (needs objdump, rpm, rpm2cpio, cpio, and
+# dpkg-deb or ar).
 packages-test:
 	sh scripts/build-release.sh 0.0.0-snapshot linux $$(go env GOARCH)
 	sh scripts/check-packages.sh 0.0.0-snapshot $$(go env GOARCH)
