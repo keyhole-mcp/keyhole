@@ -11,7 +11,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mahe-fi/keyhole/internal/harness"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
 )
 
 func init() { harness.Register(emitter{}) }

@@ -20,11 +20,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/secrets"
-	"github.com/mahe-fi/keyhole/internal/spec"
-	"github.com/mahe-fi/keyhole/internal/testserver/server"
-	"github.com/mahe-fi/keyhole/internal/testutil"
-	"github.com/mahe-fi/keyhole/internal/upstream"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/testserver/server"
+	"github.com/keyhole-mcp/keyhole/internal/testutil"
+	"github.com/keyhole-mcp/keyhole/internal/upstream"
 )
 
 func callText(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) string {

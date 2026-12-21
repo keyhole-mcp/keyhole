@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
 )
 
 // errCrossOriginRedirect is returned when a backend redirects to another

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 func TestProfileIDSymlinkAndSpaces(t *testing.T) {

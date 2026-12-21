@@ -10,8 +10,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mahe-fi/keyhole/internal/harness"
-	_ "github.com/mahe-fi/keyhole/internal/harness/codex"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
+	_ "github.com/keyhole-mcp/keyhole/internal/harness/codex"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")

@@ -10,8 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/profile"
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 // MaxValidateInput is the largest keyhole.json validate accepts.

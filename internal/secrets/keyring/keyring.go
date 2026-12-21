@@ -9,8 +9,8 @@ import (
 
 	gokeyring "github.com/zalando/go-keyring"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
 )
 
 // Service is the keyring service name under which accounts are stored.

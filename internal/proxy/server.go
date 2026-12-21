@@ -11,8 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/backend"
-	"github.com/mahe-fi/keyhole/internal/version"
+	"github.com/keyhole-mcp/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/version"
 )
 
 var errClosed = errors.New("keyhole: endpoint closed")

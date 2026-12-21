@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/control"
 )
 
 func newStatusCmd() *cobra.Command {

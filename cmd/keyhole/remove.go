@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/control"
-	"github.com/mahe-fi/keyhole/internal/harness"
-	"github.com/mahe-fi/keyhole/internal/profile"
+	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
 )
 
 func newRemoveCmd() *cobra.Command {

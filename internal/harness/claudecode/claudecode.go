@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mahe-fi/keyhole/internal/harness"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
 )
 
 func init() { harness.Register(emitter{}) }

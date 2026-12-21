@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/daemon"
-	"github.com/mahe-fi/keyhole/internal/harden"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/daemon"
+	"github.com/keyhole-mcp/keyhole/internal/harden"
 )
 
 // applyTesting is set only by integration builds (testing_integration.go); it

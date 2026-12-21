@@ -13,7 +13,7 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
 1. **Install keyhole and the servers' commands** ([Install](#install)). Desktop auth for 1Password needs a CGO build: have a C compiler installed, or use a release tarball. Install `github-mcp-server` too, in a directory on your `PATH`.
 
    ```
-   go install github.com/mahe-fi/keyhole/cmd/keyhole@latest
+   go install github.com/keyhole-mcp/keyhole/cmd/keyhole@latest
    ```
 
 2. **Enable 1Password** in the daemon config, `~/.config/keyhole/config.toml` on Linux or `~/Library/Application Support/keyhole/config.toml` on macOS ([Configure providers](#configure-providers)). The OS keyring is enabled by default.
@@ -116,8 +116,10 @@ Details: [documentation/architecture.md](documentation/architecture.md#threat-mo
 ## Install
 
 ```
-go install github.com/mahe-fi/keyhole/cmd/keyhole@latest
+go install github.com/keyhole-mcp/keyhole/cmd/keyhole@latest
 ```
+
+Releases up to v1.2.0 used the module path `github.com/mahe-fi/keyhole`; later releases install only from the path above.
 
 `go install` needs `CGO_ENABLED=1` and a C compiler for the 1Password desktop-app integration; without CGO that auth mode is unavailable. Release tarballs for linux and darwin (amd64, arm64) are built natively with CGO enabled and need nothing extra. To build from a checkout:
 
@@ -137,7 +139,7 @@ keyhole service status
 ```
 
 - Linux: writes `$XDG_CONFIG_HOME/systemd/user/keyhole.service` (default `~/.config/systemd/user`) and runs `systemctl --user enable --now keyhole.service`.
-- macOS: writes `~/Library/LaunchAgents/io.github.mahe-fi.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`.
+- macOS: writes `~/Library/LaunchAgents/io.github.keyhole-mcp.keyhole.plist` and loads it with `launchctl`. Daemon output goes to `~/Library/Logs/keyhole.log`. `install` and `uninstall` also unload and remove the agent `io.github.mahe-fi.keyhole` that releases up to v1.2.0 installed, so the two never run side by side.
 - Reinstalling restarts the service so a new binary, `PATH` or config takes effect.
 - The absolute entries of the `PATH` of the shell that runs `install` (empty and relative entries are dropped) are stored in the service, because service managers start with a minimal `PATH` and stdio backends such as `npx` or `uvx` would not be found. Reinstall after changing your `PATH`. `install` refuses an executable path or `PATH` containing control characters.
 - On Linux the approval dialog needs `DISPLAY` or `WAYLAND_DISPLAY` in the systemd user environment. keyhole reads that environment (`systemctl --user show-environment`) at each dialog, so it works even when the service starts before the desktop session. Most desktops export these variables at login. If they are missing, `install` prints `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`; run it (or add it to your session startup). keyhole does not need a restart afterwards.

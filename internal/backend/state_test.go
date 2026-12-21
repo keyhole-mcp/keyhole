@@ -9,8 +9,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/backend"
 )
 
 func TestStateRecordsResolveFailure(t *testing.T) {

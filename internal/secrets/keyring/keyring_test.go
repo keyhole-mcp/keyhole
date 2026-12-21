@@ -7,8 +7,8 @@ import (
 
 	gokeyring "github.com/zalando/go-keyring"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
 )
 
 func TestKeyringResolve(t *testing.T) {

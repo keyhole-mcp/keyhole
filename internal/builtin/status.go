@@ -10,11 +10,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/backend"
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/spec"
-	"github.com/mahe-fi/keyhole/internal/version"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/version"
 )
 
 // ProfileInfo is what status shows about the calling profile.

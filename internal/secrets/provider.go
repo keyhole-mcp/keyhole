@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/config"
 )
 
 // ErrNotFound reports that a provider has no secret for the reference.

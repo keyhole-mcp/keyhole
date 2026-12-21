@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/service"
+	"github.com/keyhole-mcp/keyhole/internal/service"
 )
 
 func TestSuspectExecutable(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mahe-fi/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/config"
 )
 
 // Endpoint is one served MCP server: a proxy endpoint or the built-in server.

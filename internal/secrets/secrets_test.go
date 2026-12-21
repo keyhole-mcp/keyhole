@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/subst"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/subst"
 )
 
 const plain = "s3cr3t-plaintext"

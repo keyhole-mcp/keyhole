@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/harness"
-	_ "github.com/mahe-fi/keyhole/internal/harness/claudecode"
+	"github.com/keyhole-mcp/keyhole/internal/harness"
+	_ "github.com/keyhole-mcp/keyhole/internal/harness/claudecode"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")

@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/approval"
-	"github.com/mahe-fi/keyhole/internal/backend"
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 // Server statuses in an ApplyResponse.

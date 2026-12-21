@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/secrets"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/secrets"
 )
 
 // sdkDenial is the error 1Password 8 (SDK client creation) returns when the

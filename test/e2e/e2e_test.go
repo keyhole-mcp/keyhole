@@ -26,7 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mahe-fi/keyhole/internal/testutil"
+	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
 
 // fakeValue is the secret the fake provider hands out. It must never reach

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/config"
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 var cfg3 = config.ApprovalConfig{Headless: "deny", MaxDenials: 3}

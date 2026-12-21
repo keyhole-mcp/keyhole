@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 func bootstrap(t *testing.T, st State) (string, BootstrapOutput) {

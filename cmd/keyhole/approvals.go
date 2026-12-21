@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mahe-fi/keyhole/internal/profile"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
 )
 
 func newApprovalsCmd() *cobra.Command {

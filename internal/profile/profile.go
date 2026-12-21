@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
 // Profile is one project's server set and endpoint credential. Spec holds
