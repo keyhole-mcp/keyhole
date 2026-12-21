@@ -4,7 +4,8 @@
 # Each .deb and .rpm must exist with a matching .sha256 file, carry the
 # release version and no maintainer scripts, and install exactly
 # /usr/bin/keyhole (byte-identical to the tarball's binary) and its docs,
-# and depend on the glibc version the binary needs.
+# license and third-party licenses, and depend on the glibc version the
+# binary needs.
 # Needs objdump, rpm, rpm2cpio, cpio, and dpkg-deb or ar.
 set -eu
 
@@ -43,13 +44,15 @@ done
 mkdir "$work/tar" "$work/deb" "$work/rpm"
 tar -C "$work/tar" -xzf "$base.tar.gz"
 
-want_files='/usr/bin/keyhole
-/usr/share/doc/keyhole/README.md'
-if [ -f "$work/tar/LICENSE" ]; then
-	want_files="$want_files
-/usr/share/doc/keyhole/LICENSE"
-fi
-want_files=$(printf '%s\n' "$want_files" | sort)
+# The tarball and both packages ship keyhole's license and the licenses of
+# the third-party code built into it.
+for f in keyhole README.md LICENSE THIRD_PARTY_LICENSES; do
+	[ -s "$work/tar/$f" ] || err "tarball lacks $f"
+done
+grep -q 'Apache License' "$work/tar/LICENSE" 2>/dev/null || err "tarball LICENSE is not the Apache License"
+grep -q '^Go standard library' "$work/tar/THIRD_PARTY_LICENSES" 2>/dev/null || err "tarball THIRD_PARTY_LICENSES lacks the Go standard library"
+want_files=$(printf '%s\n' /usr/bin/keyhole /usr/share/doc/keyhole/README.md \
+	/usr/share/doc/keyhole/LICENSE /usr/share/doc/keyhole/THIRD_PARTY_LICENSES | sort)
 command -v objdump >/dev/null 2>&1 || { echo "check-packages: objdump not found (install binutils)" >&2; exit 1; }
 glibc=$(objdump -T "$work/tar/keyhole" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
 [ -n "$glibc" ] || err "the binary links no glibc symbols; release packages need a CGO build"
@@ -91,6 +94,7 @@ q() { rpm -qp --nosignature --qf "$1" "$base.rpm" 2>/dev/null; }
 [ "$(q '%{VERSION}')" = "$pkgversion" ] || err "rpm Version = $(q '%{VERSION}'), want $pkgversion"
 [ "$(q '%{RELEASE}')" = 1 ] || err "rpm Release = $(q '%{RELEASE}'), want 1"
 [ "$(q '%{ARCH}')" = "$rpmarch" ] || err "rpm Arch = $(q '%{ARCH}'), want $rpmarch"
+[ "$(q '%{LICENSE}')" = Apache-2.0 ] || err "rpm License = $(q '%{LICENSE}'), want Apache-2.0"
 requires=$(rpm -qp --nosignature --requires "$base.rpm" 2>/dev/null | grep -v '^rpmlib(' || true)
 [ "$requires" = "glibc >= $glibc" ] || err "rpm requires:
 $requires
