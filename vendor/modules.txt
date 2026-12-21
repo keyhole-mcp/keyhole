@@ -122,7 +122,7 @@ github.com/tetratelabs/wazero/sys
 # github.com/yosida95/uritemplate/v3 v3.0.2
 ## explicit; go 1.14
 github.com/yosida95/uritemplate/v3
-# github.com/zalando/go-keyring v0.2.8
+# github.com/zalando/go-keyring v0.2.9
 ## explicit; go 1.18
 github.com/zalando/go-keyring
 github.com/zalando/go-keyring/internal/shellescape
