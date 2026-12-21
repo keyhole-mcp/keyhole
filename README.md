@@ -128,9 +128,18 @@ sha256sum -c "keyhole_${VERSION}_linux_$ARCH.deb.sha256"
 sudo apt install "./keyhole_${VERSION}_linux_$ARCH.deb"
 ```
 
-Fedora and other RPM distributions: the same with `.rpm` and `sudo dnf install "./keyhole_${VERSION}_linux_$ARCH.rpm"`.
+Fedora and other RPM distributions:
 
-The packages install `/usr/bin/keyhole` and the README under `/usr/share/doc/keyhole/`. They do not set up or restart the service (see [Run the daemon at login](#run-the-daemon-at-login)): after upgrading the package, restart a running service with `systemctl --user restart keyhole.service`, and run `keyhole service uninstall` before removing the package.
+```
+ARCH=amd64   # or arm64
+VERSION=$(curl -fsSL https://api.github.com/repos/keyhole-mcp/keyhole/releases/latest | sed -n 's/^ *"tag_name": *"v\([^"]*\)".*/\1/p')
+curl -fLO "https://github.com/keyhole-mcp/keyhole/releases/download/v$VERSION/keyhole_${VERSION}_linux_$ARCH.rpm"
+curl -fLO "https://github.com/keyhole-mcp/keyhole/releases/download/v$VERSION/keyhole_${VERSION}_linux_$ARCH.rpm.sha256"
+sha256sum -c "keyhole_${VERSION}_linux_$ARCH.rpm.sha256"
+sudo dnf install "./keyhole_${VERSION}_linux_$ARCH.rpm"
+```
+
+The packages install `/usr/bin/keyhole` and the README under `/usr/share/doc/keyhole/`, and need the glibc version the release was built against (the package manager says which if yours is older; the tarball binary has the same need). They do not set up or restart the service (see [Run the daemon at login](#run-the-daemon-at-login)): after upgrading the package, restart a running service with `systemctl --user restart keyhole.service`, and run `keyhole service uninstall` before removing the package.
 
 macOS, or Linux without a package manager: download `keyhole_<version>_<os>_<arch>.tar.gz` and its `.sha256` file the same way, check it with `shasum -a 256 -c` (macOS) or `sha256sum -c`, and copy the `keyhole` binary from the archive to a directory on your `PATH`.
 
