@@ -17,7 +17,11 @@ import (
 
 const (
 	unitName    = "keyhole.service"
-	launchLabel = "io.github.mahe-fi.keyhole"
+	launchLabel = "io.github.keyhole-mcp.keyhole"
+	// legacyLaunchLabel is the LaunchAgent label from before the repository
+	// moved to the keyhole-mcp org. Install and uninstall unload it and
+	// remove its plist, so an upgraded Mac never runs two agents.
+	legacyLaunchLabel = "io.github.mahe-fi.keyhole"
 	// ImportEnvironmentCmd is the hint printed when the user systemd
 	// environment lacks the display variables the approval dialog needs.
 	ImportEnvironmentCmd = "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY"
@@ -265,6 +269,28 @@ func statusSystemd(unitPath string, opts Options) (string, error) {
 
 func launchTarget(uid int) string { return fmt.Sprintf("gui/%d/%s", uid, launchLabel) }
 
+// removeLegacyLaunchd unloads the agent under legacyLaunchLabel and removes
+// its plist, which sits next to plistPath. An agent that is not loaded is
+// fine; any other bootout failure is returned and the plist is kept.
+func removeLegacyLaunchd(uid int, plistPath string, opts Options) error {
+	booted := true
+	if err := opts.Runner("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", uid, legacyLaunchLabel)); err != nil {
+		if !notLoaded(err) {
+			return fmt.Errorf("unload old LaunchAgent %s: %w", legacyLaunchLabel, err)
+		}
+		booted = false
+	}
+	legacy := filepath.Join(filepath.Dir(plistPath), legacyLaunchLabel+".plist")
+	removed, err := removeFile(legacy)
+	if err != nil {
+		return fmt.Errorf("remove old LaunchAgent plist: %w", err)
+	}
+	if booted || removed {
+		_, _ = fmt.Fprintf(opts.Hint, "Removed the old LaunchAgent %s (now %s).\n", legacyLaunchLabel, launchLabel)
+	}
+	return nil
+}
+
 func launchLoaded(uid int, opts Options) bool {
 	_, err := opts.Output("launchctl", "print", launchTarget(uid))
 	return err == nil
@@ -272,6 +298,9 @@ func launchLoaded(uid int, opts Options) bool {
 
 func installLaunchd(uid int, plistPath string, content []byte, opts Options) error {
 	opts = opts.withDefaults()
+	if err := removeLegacyLaunchd(uid, plistPath, opts); err != nil {
+		return err
+	}
 	loaded := launchLoaded(uid, opts)
 	_, changed, err := writeFile(plistPath, content)
 	if err != nil {
@@ -294,8 +323,10 @@ func uninstallLaunchd(uid int, plistPath string, opts Options) error {
 	if err := opts.Runner("launchctl", "bootout", launchTarget(uid)); err != nil && !notLoaded(err) {
 		return err
 	}
-	_, err := removeFile(plistPath)
-	return err
+	if _, err := removeFile(plistPath); err != nil {
+		return err
+	}
+	return removeLegacyLaunchd(uid, plistPath, opts)
 }
 
 // notLoaded recognizes launchctl's failure for an agent that is not loaded

@@ -75,7 +75,7 @@ func newServiceCmd() *cobra.Command {
 		Short: "Stop and remove the service",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := serviceUninstall(service.Options{}); err != nil {
+			if err := serviceUninstall(service.Options{Hint: cmd.ErrOrStderr()}); err != nil {
 				return err
 			}
 			if !quiet {
