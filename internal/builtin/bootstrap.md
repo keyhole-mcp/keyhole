@@ -9,6 +9,7 @@ keyhole runs this project's MCP servers for the agent. The servers are listed in
 3. Ask the user to store any secret the file references that they have not stored yet (see "Storing a secret").
 4. Ask the user to run `keyhole apply` in the project and to answer the approval dialogs. Changes to `keyhole.json` take effect only after `keyhole apply`.
 5. The new servers appear in the harness. Some harnesses only pick them up after a restart or reload.
+6. Call this server's `status` tool to check that each server is ready, or to see what it waits for and what to do next.
 
 ## Servers already applied
 
