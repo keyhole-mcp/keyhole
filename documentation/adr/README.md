@@ -17,7 +17,7 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0011](0011-harness-emitters.md) | Harness emitters: merge, gitignore, foreign-entry protection | Accepted |
 | [0012](0012-harden-daemon-memory.md) | Harden daemon memory: non-dumpable, deny attach, no core dumps | Accepted |
 | [0013](0013-vendor-dependencies.md) | Vendor Go dependencies | Accepted |
-| [0014](0014-pinned-ci-supply-chain.md) | Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive | Accepted |
+| [0014](0014-pinned-ci-supply-chain.md) | Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive | Accepted, amended by [0024](0024-public-repository-supply-chain.md) |
 | [0015](0015-oauth-client-for-remote-servers.md) | OAuth client for remote servers | Accepted |
 | [0016](0016-oauth-sign-in-through-approval-gate.md) | OAuth sign-in through the approval gate | Accepted, amended by [0019](0019-oauth-token-write-back-and-recovery.md) |
 | [0017](0017-oauth-refresh-tokens-in-1password.md) | OAuth refresh tokens in 1Password | Accepted |
@@ -26,4 +26,5 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0020](0020-ci-minute-budget.md) | CI minute budget: macOS on ready pull requests, builds only for code | Accepted |
 | [0021](0021-built-in-keyhole-server.md) | Built-in keyhole MCP server | Accepted |
 | [0022](0022-built-in-status-tool.md) | Built-in status tool | Accepted |
-| [0023](0023-linux-packages-with-nfpm.md) | Linux .deb and .rpm packages built with nfpm | Accepted |
+| [0023](0023-linux-packages-with-nfpm.md) | Linux .deb and .rpm packages built with nfpm | Accepted, amended by [0024](0024-public-repository-supply-chain.md) |
+| [0024](0024-public-repository-supply-chain.md) | Public repository: Apache-2.0, shipped third-party licenses, automated supply-chain checks | Accepted |

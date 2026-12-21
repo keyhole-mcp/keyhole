@@ -60,9 +60,10 @@ documentation/      architecture.md and adr/
 vendor/             vendored Go dependencies (generated, never hand-edited)
 release/            semantic-release config and lockfile-pinned Node tooling (release workflow only)
 packaging/          nfpm.yaml: .deb and .rpm package description (ADR 0023)
-scripts/            test-hooks.sh, build-release.sh (release build + package), check-packages.sh
+scripts/            test-hooks.sh, build-release.sh (release build + package), check-packages.sh, third-party-licenses.sh (THIRD_PARTY_LICENSES from vendor/), test-licenses.sh
 .githooks/          commit-msg, pre-commit (POSIX sh)
-.github/workflows/  ci.yml, release.yml
+.github/            dependabot.yml, dependency-review-config.yml (vulnerability and license allowlist)
+.github/workflows/  ci.yml, release.yml, vulncheck.yml, dependency-review.yml, scorecard.yml
 .claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
 .claude/worktrees/  agent worktrees, one per task (gitignored; see Worktrees)
 ```
@@ -77,8 +78,10 @@ Update this section whenever a package or directory is added or removed.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
 - `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync).
 - `make vendor`: `go mod tidy && go mod vendor`.
+- `make vulncheck`: govulncheck, pinned by `GOVULNCHECK_VERSION` in the Makefile.
 - `make fmt`: gofmt the tree (excluding `vendor/`).
 - `make hooks-test`: test the commit-msg hook.
+- `make licenses-test`: test `scripts/third-party-licenses.sh`.
 - `make release-snapshot`: build and package a host-platform release archive (`scripts/build-release.sh`); on Linux also the `.deb` and `.rpm`.
 - `make packages-test`: Linux only. Build the snapshot `.deb` and `.rpm` for the host architecture and check them with `scripts/check-packages.sh` (needs `objdump`, `rpm`, `rpm2cpio`, `cpio`, and `dpkg-deb` or `ar`).
 
@@ -133,6 +136,8 @@ Update this section whenever a package or directory is added or removed.
 - Dependencies are vendored (ADR 0013). After any `go.mod` change run `make vendor` and commit `vendor/` in the same commit.
 - Never hand-edit `vendor/`. CI fails if `vendor/` differs from `go.mod`/`go.sum`.
 - `go.mod`: the `go` directive is major.minor only (`go 1.27`); the exact toolchain is the `toolchain` directive (`toolchain go1.27.5`). CI's setup-go reads the `toolchain` line. Bump the toolchain there, never in the `go` line.
+- A new dependency needs a license file in its module root and a license in the allowlist of `.github/dependency-review-config.yml` (permissive licenses only). The release build fails when `scripts/third-party-licenses.sh` finds a module without a license file, and dependency review fails a pull request that adds a license outside the allowlist (ADR 0024).
+- Dependabot opens weekly grouped update pull requests for Go modules (it runs `go mod vendor` itself), GitHub Actions and `release/` (`.github/dependabot.yml`). They go through the review process like any other change: review `go.mod`/`go.sum`, the lockfile or the pins, and the release notes of what was bumped, especially across a major version. Dependabot does not see the tool versions pinned in the Makefile and `scripts/build-release.sh` (golangci-lint, govulncheck, nfpm); bump those by hand.
 
 ## Node (release tooling only)
 
@@ -151,6 +156,8 @@ Update this section whenever a package or directory is added or removed.
 - Resolve the SHA from the release tag (dereference annotated tags): `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, then `gh api repos/<owner>/<repo>/git/tags/<sha>` when the object type is `tag`.
 - Prefer official `actions/*` actions. Do not add wrapper actions that install unpinned packages at run time; pin such tools in a lockfile instead.
 - When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
+- Workflows besides CI and release: `vulncheck.yml` runs govulncheck on pull requests, pushes to `main` and weekly; `dependency-review.yml` checks the dependencies a pull request adds or updates for vulnerabilities and licenses; `scorecard.yml` runs OpenSSF Scorecard on `main` and weekly and publishes its results (the README badge). `scorecard.yml` must keep to the Scorecard API's rules, or its results are rejected: no top-level `env` or `defaults`, no workflow-level write permissions, `id-token: write` only in the analysis job, and in that job only `actions/checkout`, `actions/upload-artifact`, `github/codeql-action/upload-sarif` and `ossf/scorecard-action`. Dependency review and Scorecard skip themselves while the repository is private.
+- The release build attests build provenance for each tarball and package with `actions/attest` (ADR 0024), which needs the job's `id-token`, `attestations` and `artifact-metadata` write permissions.
 
 ## Review process
 
