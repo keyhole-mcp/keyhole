@@ -147,7 +147,7 @@ The packages install `/usr/bin/keyhole`, and the README, `LICENSE` and `THIRD_PA
 
 macOS, or Linux without a package manager: download `keyhole_<version>_<os>_<arch>.tar.gz` and its `.sha256` file the same way, check it with `shasum -a 256 -c` (macOS) or `sha256sum -c`, and copy the `keyhole` binary from the archive to a directory on your `PATH`.
 
-Each tarball and package also has a signed build provenance attestation, which shows it was built from this repository by its release workflow. To check one, with the [GitHub CLI](https://cli.github.com/):
+Each tarball and package of releases after v1.4.0 also has a signed build provenance attestation, which shows it was built from this repository by its release workflow. To check one, with the [GitHub CLI](https://cli.github.com/):
 
 ```
 gh attestation verify "keyhole_${VERSION}_linux_$ARCH.deb" --repo keyhole-mcp/keyhole --signer-workflow keyhole-mcp/keyhole/.github/workflows/release.yml

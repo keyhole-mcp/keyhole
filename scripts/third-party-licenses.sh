@@ -6,9 +6,10 @@
 # each license, copyright, notice and patents file `go mod vendor` copied
 # into the module's directory, at its root or in a package directory (code
 # copied from elsewhere with its own license), but not inside the directory
-# of another vendored module. Fails, naming the module, when a module or
-# the Go root has no license file, so a new dependency cannot ship without
-# one.
+# of another vendored module. Fails, naming the module, when a module has
+# no license file at its root (one in a package directory covers only the
+# code copied there) or the Go root has none, so a new dependency cannot
+# ship without one.
 set -eu
 
 [ $# -eq 2 ] || { echo "usage: $0 <vendor-dir> <goroot>" >&2; exit 2; }
