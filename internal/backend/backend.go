@@ -260,12 +260,13 @@ func (b *Backend) connect(ctx context.Context, d Def, req approval.Request, pre 
 	return nil
 }
 
-// watch records a crash when the session ends without a deliberate stop.
+// watch records a crash when the session ends without a deliberate stop, on
+// the backend for its backoff and for every key using it for State.
 func (b *Backend) watch(cs *mcp.ClientSession) {
 	_ = cs.Wait()
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.sess != cs || !b.running {
+		b.mu.Unlock()
 		return
 	}
 	b.running = false
@@ -275,6 +276,33 @@ func (b *Backend) watch(cs *mcp.ClientSession) {
 	}
 	b.failures++
 	b.lastFailure = now
+	keys := b.keysLocked()
+	b.mu.Unlock()
+	b.m.recordCrash(keys)
+}
+
+// keys lists the keys using the backend: holders, listeners and, for a
+// private backend, its own key.
+func (b *Backend) keys() []Key {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.keysLocked()
+}
+
+func (b *Backend) keysLocked() []Key {
+	keys := make([]Key, 0, len(b.holders)+len(b.listeners)+1)
+	if !b.shared {
+		keys = append(keys, b.primary)
+	}
+	for k := range b.holders {
+		keys = append(keys, k)
+	}
+	for k := range b.listeners {
+		if _, dup := b.holders[k]; !dup {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // stop closes the session deliberately: not a failure, no backoff.

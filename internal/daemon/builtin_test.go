@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mahe-fi/keyhole/internal/approval"
 	"github.com/mahe-fi/keyhole/internal/control"
 	"github.com/mahe-fi/keyhole/internal/profile"
 	"github.com/mahe-fi/keyhole/internal/spec"
@@ -85,7 +86,7 @@ func TestApplyEmptySpecServesBuiltin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "validate"}) {
+	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "status", "validate"}) {
 		t.Fatalf("tools = %v", got)
 	}
 	if ins := cs.InitializeResult().Instructions; !strings.Contains(ins, "bootstrap") {
@@ -205,7 +206,7 @@ func TestLegacyUserServerNamedKeyhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "validate"}) {
+	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "status", "validate"}) {
 		t.Fatalf("keyhole tools = %v, want the built-in ones", got)
 	}
 	got, err := callEnv(t, control.ServerStatus{URL: base + "srv/mcp", Headers: hdr}, "GREETING")
@@ -216,6 +217,14 @@ func TestLegacyUserServerNamedKeyhole(t *testing.T) {
 		if a.Server == "keyhole" {
 			t.Fatal("approver asked for the user's keyhole server")
 		}
+	}
+	st, _ := builtinStatus(t, control.ServerStatus{URL: base + "keyhole/mcp", Headers: hdr})
+	var conflict bool
+	for _, sv := range st.Servers {
+		conflict = conflict || (sv.Name == "keyhole" && sv.State == "name conflict")
+	}
+	if !conflict {
+		t.Fatalf("status does not report the name conflict: %+v", st.Servers)
 	}
 	logs := e.logs.String()
 	if !strings.Contains(logs, "named keyhole") || !strings.Contains(logs, id) {
@@ -240,7 +249,7 @@ func TestRestartKeepsBuiltin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "validate"}) {
+	if got := toolNames(t, cs); !slices.Equal(got, []string{"bootstrap", "status", "validate"}) {
 		t.Fatalf("tools = %v", got)
 	}
 }
@@ -278,5 +287,146 @@ func TestBuiltinOutputHasNoTokenOrSecret(t *testing.T) {
 		if strings.Contains(string(b), token) || strings.Contains(string(b), secretValue) {
 			t.Errorf("%s output contains the token or the secret value", tool)
 		}
+	}
+}
+
+// builtinStatus calls the status tool of a profile's built-in server.
+func builtinStatus(t *testing.T, st control.ServerStatus) (out struct {
+	ProjectDir string
+	Servers    []struct {
+		Name, State, Message, Next string
+		Running                    bool
+		LastUsed                   *time.Time
+		Denials, MaxDenials        int
+	}
+}, txt string) {
+	t.Helper()
+	cs, err := connect(t, st.URL, st.Headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "status"})
+	if err != nil || res.IsError {
+		t.Fatalf("status: %v %+v", err, res)
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			txt += tc.Text
+		}
+	}
+	if strings.Contains(string(b)+txt, secretValue) || strings.Contains(string(b)+txt, strings.TrimPrefix(st.Headers["Authorization"], "Bearer ")) {
+		t.Fatal("status output contains the secret value or the token")
+	}
+	return out, txt
+}
+
+func TestBuiltinStatusReadyAfterCall(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	r := e.apply(secretSpec(e))
+	if _, err := callEnv(t, r.Servers["srv"], "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	dir, _ := filepath.EvalSymlinks(e.project)
+	if out.ProjectDir != dir || len(out.Servers) != 1 {
+		t.Fatalf("%+v", out)
+	}
+	s := out.Servers[0]
+	if s.Name != "srv" || s.State != "ready" || !s.Running || s.LastUsed == nil {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestBuiltinStatusDenied(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	e.appr.SetAnswer(false)
+	r := e.apply(secretSpec(e)) // apply asks once: denied
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	s := out.Servers[0]
+	if s.State != "denied" || s.Denials != 1 || s.MaxDenials != 3 || !strings.Contains(s.Next, "ask the user") {
+		t.Fatalf("%+v", s)
+	}
+	if n := len(e.appr.AskedList()); n != 1 {
+		t.Fatalf("status asked the approver: %d asks", n)
+	}
+}
+
+func TestBuiltinStatusFailingMissingSecret(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	r := e.apply(e.spec(map[string]string{"TOKEN": "${keyring:nope}"}))
+	if _, err := callEnv(t, r.Servers["srv"], "TOKEN"); err == nil {
+		t.Fatal("call with a missing secret succeeded")
+	}
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	s := out.Servers[0]
+	if s.State != "failing" || !strings.Contains(s.Message, "keyring:nope") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestBuiltinStatusNeedsApprovalAfterRestart(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.Listen = freePort(t)
+	e.start()
+	r := e.apply(secretSpec(e))
+	e.stop()
+	e.start()
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	if s := out.Servers[0]; s.State != "needs approval" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestBuiltinStatusOnlyOwnProfile(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	a := e.apply(secretSpec(e))
+	other := t.TempDir()
+	f := spec.File{MCPServers: map[string]spec.Server{"other-srv": {URL: "https://o.example/mcp"}}}
+	if _, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: other, Harness: "claude", Spec: f}); err != nil {
+		t.Fatal(err)
+	}
+	out, txt := builtinStatus(t, a.Servers["keyhole"])
+	if len(out.Servers) != 1 || out.Servers[0].Name != "srv" || strings.Contains(txt, "other-srv") || strings.Contains(txt, other) {
+		t.Fatalf("%+v\n%s", out, txt)
+	}
+}
+
+// Without a GUI and with approval.headless = "deny", every call fails at the
+// gate; status must say why instead of promising a dialog.
+func TestBuiltinStatusNoGUI(t *testing.T) {
+	e := newEnv(t)
+	e.realApprover = true
+	e.gui = &approval.Fake{Err: approval.ErrNoGUI}
+	e.start()
+	r := e.apply(secretSpec(e))
+	if st := r.Servers["srv"]; st.Status == control.StatusReady {
+		t.Fatalf("apply without a GUI: %+v", st)
+	}
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	s := out.Servers[0]
+	if s.State != "needs approval" || !strings.Contains(s.Message, "no GUI") || !strings.Contains(s.Next, "DISPLAY") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestBuiltinStatusCommandNotOnPath(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	f := spec.File{MCPServers: map[string]spec.Server{"srv": {Command: "keyhole-test-no-such-command"}}}
+	r, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := builtinStatus(t, r.Servers["keyhole"])
+	if s := out.Servers[0]; s.State != "failing" || !strings.Contains(s.Next, "daemon's PATH") {
+		t.Fatalf("%+v", s)
 	}
 }

@@ -108,3 +108,17 @@ func TestBootstrapStructuredHasGuide(t *testing.T) {
 		t.Error("structured guide differs from the text content")
 	}
 }
+
+// After the user applies, the workflow sends the agent to status.
+func TestBootstrapWorkflowEndsWithStatus(t *testing.T) {
+	txt, _ := bootstrap(t, newFake())
+	start, end := strings.Index(txt, "## Workflow"), strings.Index(txt, "## Servers already applied")
+	if start < 0 || end < start {
+		t.Fatalf("no workflow section:\n%s", txt)
+	}
+	wf := txt[start:end]
+	apply, status := strings.Index(wf, "keyhole apply"), strings.Index(wf, "`status`")
+	if status < 0 || status < apply {
+		t.Fatalf("workflow does not call status after keyhole apply:\n%s", wf)
+	}
+}

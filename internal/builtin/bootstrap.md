@@ -9,6 +9,7 @@ keyhole runs this project's MCP servers for the agent. The servers are listed in
 3. Ask the user to store any secret the file references that they have not stored yet (see "Storing a secret").
 4. Ask the user to run `keyhole apply` in the project and to answer the approval dialogs. Changes to `keyhole.json` take effect only after `keyhole apply`.
 5. The new servers appear in the harness. Some harnesses only pick them up after a restart or reload.
+6. Call this server's `status` tool to check that each server is ready, or to see what it waits for and what to do next.
 
 ## Servers already applied
 
@@ -112,4 +113,4 @@ A database server shared across projects, its variables from a 1Password Environ
 
 ## When something fails
 
-If a call to one of this project's servers fails, or a server is missing, ask the user to run `keyhole apply` (after any change to `keyhole.json`) and to answer the approval dialog. Never retry a server the user has denied without asking them first.
+If a call to one of this project's servers fails, or a server is missing, call this server's `status` tool: it says what state each server is in and what to do next. Changes to `keyhole.json` need `keyhole apply` first. Never retry a server the user has denied without asking them first.

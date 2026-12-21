@@ -12,6 +12,7 @@ import (
 
 	"github.com/mahe-fi/keyhole/internal/config"
 	"github.com/mahe-fi/keyhole/internal/spec"
+	"github.com/mahe-fi/keyhole/internal/subst"
 	"github.com/mahe-fi/keyhole/internal/version"
 )
 
@@ -24,6 +25,13 @@ type State interface {
 	StoredSpec(profileID string) (spec.File, bool)
 	// LookPath finds a command the way the daemon starts it (its own PATH).
 	LookPath(file string) (string, error)
+	// Profile returns the profile's project dir, last apply and stored spec.
+	Profile(profileID string) (ProfileInfo, bool)
+	// Facts returns the approval and backend facts of one server of the
+	// profile, without asking, starting or resolving anything.
+	Facts(profileID, server string, s spec.Server) ServerFacts
+	// Headless is approval.headless: "deny" or "cli".
+	Headless() string
 }
 
 // Server is the built-in MCP server of one profile.
@@ -39,7 +47,8 @@ const Instructions = "This project's MCP servers are managed by keyhole. To add,
 	"call this server's bootstrap tool and edit keyhole.json in the project root, with secret references instead of values; " +
 	"then call validate, and the user runs keyhole apply. Never add servers to .mcp.json or .codex/config.toml and never run " +
 	"claude mcp add or codex mcp add: servers added that way bypass keyhole's approval and secret handling, and any " +
-	"secrets they need end up in plain text. keyhole apply writes only keyhole's own entries in those files."
+	"secrets they need end up in plain text. keyhole apply writes only keyhole's own entries in those files. " +
+	"When one of this project's MCP servers fails or is missing, call status."
 
 // New builds the built-in server of profileID.
 func New(profileID string, st State) *Server {
@@ -53,6 +62,14 @@ func New(profileID string, st State) *Server {
 			"and which schemes this daemon has enabled, examples, the servers already applied, and the workflow " +
 			"(you write references only, call validate, the user runs keyhole apply and approves).",
 	}, s.bootstrap)
+	mcp.AddTool(s.srv, &mcp.Tool{
+		Name: "status",
+		Description: "Call this when a call to one of this project's servers fails or a server is missing. " +
+			"For each server of the applied keyhole.json: whether it is local or remote, the references it uses, " +
+			"its state (ready, needs approval, waiting for approval, denied, auto-denied, provider missing, failing, " +
+			"name conflict) and the next step. Also the daemon version, enabled providers and approval fallback. " +
+			"Changes nothing and never shows a dialog.",
+	}, s.status)
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name: "validate",
 		Description: "Check a keyhole.json you have written, before the user runs `keyhole apply`: " +
@@ -69,15 +86,23 @@ func (s *Server) Server() *mcp.Server { return s.srv }
 // MissingProvider describes the first reference of s whose scheme has no
 // enabled provider (have), or returns "".
 func MissingProvider(name string, s spec.Server, have []string) string {
-	for _, ref := range s.Refs() {
-		if slices.Contains(have, ref.Scheme) {
-			continue
-		}
-		msg := fmt.Sprintf("server %s uses %s but no provider for scheme %q is enabled", name, ref, ref.Scheme)
-		if t := config.ProviderTable(ref.Scheme); t != "" {
-			msg += fmt.Sprintf("; enable [providers.%s] in the daemon config", t)
-		}
-		return msg
+	ref, ok := missingRef(s, have)
+	if !ok {
+		return ""
 	}
-	return ""
+	msg := fmt.Sprintf("server %s uses %s but no provider for scheme %q is enabled", name, ref, ref.Scheme)
+	if t := config.ProviderTable(ref.Scheme); t != "" {
+		msg += fmt.Sprintf("; enable [providers.%s] in the daemon config", t)
+	}
+	return msg
+}
+
+// missingRef is the first reference of s whose scheme is not in have.
+func missingRef(s spec.Server, have []string) (subst.Ref, bool) {
+	for _, ref := range s.Refs() {
+		if !slices.Contains(have, ref.Scheme) {
+			return ref, true
+		}
+	}
+	return subst.Ref{}, false
 }

@@ -69,9 +69,15 @@ type Manager struct {
 	done   chan struct{}
 	wg     sync.WaitGroup
 
-	mu    sync.Mutex
-	slots map[string]*Backend // by isolation id
-	byKey map[Key]*Backend    // holders' current backend
+	mu       sync.Mutex
+	slots    map[string]*Backend // by isolation id
+	byKey    map[Key]*Backend    // holders' current backend
+	lastSlot map[Key]*Backend    // the slot each key last used, for State
+
+	failMu    sync.Mutex
+	fails     map[Key]Failure // last failure per key with no later success
+	epochs    map[Key]uint64  // per key, dropped by a stop: a start begun before it records no failure
+	nextEpoch uint64
 
 	logMu  sync.Mutex
 	logged map[string]time.Time // start failures logged, by profile, server and message
@@ -92,7 +98,8 @@ func NewManager(deps Deps, idle time.Duration) *Manager {
 		deps.Log = slog.Default()
 	}
 	m := &Manager{deps: deps, idle: idle, done: make(chan struct{}),
-		slots: map[string]*Backend{}, byKey: map[Key]*Backend{}, logged: map[string]time.Time{}}
+		slots: map[string]*Backend{}, byKey: map[Key]*Backend{}, lastSlot: map[Key]*Backend{},
+		fails: map[Key]Failure{}, epochs: map[Key]uint64{}, logged: map[string]time.Time{}}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -117,12 +124,118 @@ func NewManager(deps Deps, idle time.Duration) *Manager {
 // successful Acquire with Release. A failure is also logged as a warning
 // (server, profile, err), at most once per failLogWindow for the same
 // message; a cancelled caller or a closed manager is not logged.
+//
+// A failure that is not the gate's (secret resolution, connect, a missing
+// command) is remembered for State until the key's next successful Acquire,
+// unless a stop of the key came while it was starting.
 func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, error) {
+	epoch := m.epoch(d.Key)
 	b, err := m.acquire(ctx, d, l)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrClosed) {
+	var ge gateError
+	gated := errors.As(err, &ge)
+	if gated {
+		err = ge.err
+	}
+	switch {
+	case err == nil:
+		// The backend runs: forget this key's failure, and a crash recorded
+		// on any other key sharing it.
+		others := b.keys()
+		m.failMu.Lock()
+		delete(m.fails, d.Key)
+		for _, k := range others {
+			if m.fails[k].Crash {
+				delete(m.fails, k)
+			}
+		}
+		m.failMu.Unlock()
+	case ctx.Err() == nil && !errors.Is(err, ErrClosed):
 		m.logStartFailure(d.Key, err)
+		if !gated {
+			m.recordFailure(err.Error(), d.Key, epoch)
+		}
 	}
 	return b, err
+}
+
+// gateError marks an error from the approval gate inside acquire: an approval
+// state, not a backend failure.
+type gateError struct{ err error }
+
+func (e gateError) Error() string { return e.err.Error() }
+func (e gateError) Unwrap() error { return e.err }
+
+// Failure is a server's last failure: a start that failed or a crash.
+type Failure struct {
+	Message string // sanitized: reference and variable names, never values
+	At      time.Time
+	Crash   bool // the running backend exited, as opposed to a failed start
+}
+
+// ServerState is what the manager knows about one key.
+type ServerState struct {
+	Running, Shared bool // of the slot the key last used (the shared slot for a shared server)
+	LastUsed        time.Time
+	Failure         *Failure      // last failure with no later success
+	Backoff         time.Duration // how long the next Acquire waits before connecting; 0 if not at all
+}
+
+// epoch returns k's current epoch, starting one if a stop dropped it.
+func (m *Manager) epoch(k Key) uint64 {
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	e, ok := m.epochs[k]
+	if !ok {
+		m.nextEpoch++
+		e = m.nextEpoch
+		m.epochs[k] = e
+	}
+	return e
+}
+
+// recordFailure records a failed start begun in epoch, unless a stop of k
+// came since: the stop cleared k's state, and the start's spec may be gone.
+func (m *Manager) recordFailure(msg string, k Key, epoch uint64) {
+	now := m.deps.Now()
+	m.failMu.Lock()
+	if m.epochs[k] == epoch {
+		m.fails[k] = Failure{Message: msg, At: now}
+	}
+	m.failMu.Unlock()
+}
+
+// recordCrash records a crash on every key using the backend, each under its
+// own server name (a shared backend serves different names).
+func (m *Manager) recordCrash(keys []Key) {
+	now := m.deps.Now()
+	m.failMu.Lock()
+	for _, k := range keys {
+		m.fails[k] = Failure{Message: "server " + k.Server + " exited unexpectedly", At: now, Crash: true}
+	}
+	m.failMu.Unlock()
+}
+
+// State reports k's backend state without starting or changing anything.
+func (m *Manager) State(k Key) ServerState {
+	var st ServerState
+	m.mu.Lock()
+	b := m.lastSlot[k]
+	m.mu.Unlock()
+	if b != nil {
+		now := m.deps.Now()
+		b.mu.Lock()
+		st.Running, st.Shared, st.LastUsed = b.running, b.shared, b.lastUsed
+		if !b.running && b.failures > 0 {
+			st.Backoff = max(b.lastFailure.Add(backoff(b.failures)).Sub(now), 0)
+		}
+		b.mu.Unlock()
+	}
+	m.failMu.Lock()
+	if f, ok := m.fails[k]; ok {
+		st.Failure = &f
+	}
+	m.failMu.Unlock()
+	return st
 }
 
 // logStartFailure logs err unless the same failure of k was logged within
@@ -157,7 +270,7 @@ func (m *Manager) acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 		return nil, err
 	}
 	if err := m.deps.Gate.Check(ctx, req); err != nil {
-		return nil, err
+		return nil, gateError{err}
 	}
 	id, stamp := "k\x00"+d.Key.Profile+"\x00"+d.Key.Server, req.SpecHash+"|"+req.ExecSHA256
 	var pre *spec.Resolved
@@ -173,7 +286,7 @@ func (m *Manager) acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 		// revoke; ask the gate again before using a fresh slot.
 		if retry {
 			if err := m.deps.Gate.Check(ctx, req); err != nil {
-				return nil, err
+				return nil, gateError{err}
 			}
 		}
 		b, err := m.slot(id, d)
@@ -210,6 +323,7 @@ func (m *Manager) slot(id string, d Def) (*Backend, error) {
 			holders: map[Key]int{}, listeners: map[Key]Listener{}}
 		m.slots[id] = b
 	}
+	m.lastSlot[d.Key] = b
 	return b, nil
 }
 
@@ -271,6 +385,23 @@ func (m *Manager) stopWhere(match func(Key) bool) {
 			delete(m.byKey, k)
 		}
 	}
+	for k := range m.lastSlot {
+		if match(k) {
+			delete(m.lastSlot, k)
+		}
+	}
+	m.failMu.Lock()
+	for k := range m.fails {
+		if match(k) {
+			delete(m.fails, k)
+		}
+	}
+	for k := range m.epochs {
+		if match(k) {
+			delete(m.epochs, k)
+		}
+	}
+	m.failMu.Unlock()
 	for id, b := range m.slots {
 		b.mu.Lock()
 		removed := false

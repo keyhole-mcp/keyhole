@@ -25,3 +25,4 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0019](0019-oauth-token-write-back-and-recovery.md) | OAuth token write-back and recovery | Accepted |
 | [0020](0020-ci-minute-budget.md) | CI minute budget: macOS on ready pull requests, builds only for code | Accepted |
 | [0021](0021-built-in-keyhole-server.md) | Built-in keyhole MCP server | Accepted |
+| [0022](0022-built-in-status-tool.md) | Built-in status tool | Accepted |

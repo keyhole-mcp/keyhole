@@ -45,7 +45,7 @@ internal/service/   systemd user unit and launchd agent install/uninstall/status
 internal/upstream/  MCP client connections to backends (stdio process, Streamable HTTP with injected headers)
 internal/backend/   backend manager: lazy start, per-profile isolation, sharing, idle stop, crash restart
 internal/proxy/     per-(profile, server) MCP server: mirroring, forwarding, elicitation translation, progress
-internal/builtin/   built-in "keyhole" MCP server per profile: bootstrap and validate tools (read-only, no secrets)
+internal/builtin/   built-in "keyhole" MCP server per profile: bootstrap, status and validate tools (read-only, no secrets)
 internal/dataplane/ local Streamable HTTP data plane: routing, bearer token, Host/Origin checks, stateless/stateful routing
 internal/profile/   profile store (specs with refs, endpoint token, lifecycle), ids, diff, prune
 internal/control/   control API over the Unix socket (peer-UID check), its types and Go client
