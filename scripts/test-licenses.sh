@@ -79,6 +79,15 @@ if sh "$script" "$tmp/v2" "$tmp/goroot" >/dev/null 2>"$tmp/err2"; then
 fi
 grep -qF example.com/nolicense "$tmp/err2" || bad "error does not name the module: $(cat "$tmp/err2")"
 
+# A module whose only license belongs to copied code in a package
+# directory has no license of its own and fails.
+mkdir -p "$tmp/v4/example.com/onlynested/internal/copied"
+echo 'NESTED' >"$tmp/v4/example.com/onlynested/internal/copied/LICENSE"
+printf '# example.com/onlynested v1.0.0\n## explicit\nexample.com/onlynested\n' >"$tmp/v4/modules.txt"
+if sh "$script" "$tmp/v4" "$tmp/goroot" >/dev/null 2>&1; then
+	bad "module with only a nested license accepted"
+fi
+
 # A source file named like a license does not count as one.
 mkdir -p "$tmp/v3/example.com/onlysource"
 echo 'package x' >"$tmp/v3/example.com/onlysource/license.go"

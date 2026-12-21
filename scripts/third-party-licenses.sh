@@ -41,10 +41,11 @@ license_files() {
 
 # section <heading> <dir> <label> <files>: print each of the newline-
 # separated <files> (relative to <dir>) under <heading>, each headed with
-# <label>/<file>.
+# <label>/<file>. Fails unless <dir> itself holds a license file: one in a
+# package directory covers only the code copied there.
 section() {
 	files=$4
-	if ! printf '%s\n' "$files" | sed 's|.*/||' | grep -qiE '^(copying|copyleft|copyright|licen[cs]e)'; then
+	if ! printf '%s\n' "$files" | grep -v / | grep -qiE '^(copying|copyleft|copyright|licen[cs]e)'; then
 		echo "third-party-licenses: no license file for $1 in $2" >&2
 		return 1
 	fi

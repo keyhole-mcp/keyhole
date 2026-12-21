@@ -3,10 +3,11 @@
 # vulnerability of any severity, or with a license not listed here.
 fail-on-severity: low
 fail-on-scopes: [runtime, development, unknown]
-# Permissive licenses only. The keyhole binary today uses MIT, ISC,
-# BSD-2-Clause, BSD-3-Clause and Apache-2.0 (golang.org/x and protobuf add
-# Google's patent grant; the MCP Go SDK's documentation is CC-BY-4.0). The
-# rest appear in the release tooling under release/, which is never shipped.
+# Permissive licenses, plus the named exceptions at the end. The keyhole
+# binary today uses MIT, ISC, BSD-2-Clause, BSD-3-Clause and Apache-2.0
+# (golang.org/x and protobuf add Google's patent grant; the MCP Go SDK's
+# documentation is CC-BY-4.0). The rest appear in the release tooling under
+# release/, which is never shipped.
 allow-licenses:
   - Apache-2.0
   - BSD-2-Clause
@@ -23,7 +24,8 @@ allow-licenses:
   - Unlicense
 # Release-tooling packages under licenses that are not on the list
 # (Artistic-2.0, CC-BY-3.0, JSON), allowed by name rather than for every
-# dependency.
+# dependency. This skips their license check for every version, so whoever
+# reviews an update of one of them checks its license by hand.
 allow-dependencies-licenses:
   - pkg:npm/npm
   - pkg:npm/spdx-exceptions
