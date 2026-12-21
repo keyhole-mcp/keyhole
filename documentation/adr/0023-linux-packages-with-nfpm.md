@@ -1,6 +1,6 @@
 # 0023. Linux .deb and .rpm packages built with nfpm
 
-Status: Accepted
+Status: Accepted, amended by 0024
 
 ## Context
 

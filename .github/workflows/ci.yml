@@ -106,6 +106,8 @@ jobs:
         run: go test -race -tags integration ./...
       - name: hook tests
         run: sh scripts/test-hooks.sh
+      - name: license script tests
+        run: sh scripts/test-licenses.sh
 
   # The release build on the same four runner/target legs as release.yml
   # (only the two Linux legs on a draft pull request), with a snapshot
@@ -136,7 +138,9 @@ jobs:
       - name: Check the archive
         run: |
           name=keyhole_0.0.0-ci_${{ matrix.os }}_${{ matrix.arch }}
-          tar -tzf "$name.tar.gz" | grep -qx './keyhole'
+          for f in keyhole README.md LICENSE THIRD_PARTY_LICENSES; do
+            tar -tzf "$name.tar.gz" | grep -qx "./$f"
+          done
           test -s "$name.tar.gz.sha256"
       - name: Check the packages
         if: matrix.os == 'linux'

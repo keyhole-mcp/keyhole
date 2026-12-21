@@ -19,6 +19,7 @@ description: |-
   OS keyring) after a GUI approval, runs or proxies MCP servers, and exposes
   per-project profiles as local Streamable HTTP endpoints.
 vendor: keyhole-mcp
+license: Apache-2.0
 homepage: https://github.com/keyhole-mcp/keyhole
 contents:
   - src: ${KEYHOLE_STAGE}/keyhole

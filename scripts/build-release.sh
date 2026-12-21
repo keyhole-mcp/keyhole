@@ -2,7 +2,8 @@
 # Build and package one release binary: build-release.sh <version> <os> <arch>
 # Writes keyhole_<version>_<os>_<arch>.tar.gz in the cwd; for linux also
 # keyhole_<version>_linux_<arch>.deb and .rpm (packaging/nfpm.yaml). Each
-# file gets a .sha256 file next to it.
+# file gets a .sha256 file next to it. Each ships README.md, LICENSE and
+# THIRD_PARTY_LICENSES (scripts/third-party-licenses.sh, from vendor/).
 # CGO is required for 1Password desktop-app auth; set CGO_ENABLED=0 to override.
 set -eu
 
@@ -31,9 +32,8 @@ mkdir "$stage/$name"
 GOOS=$os GOARCH=$arch go build -trimpath \
 	-ldflags "-s -w -X github.com/keyhole-mcp/keyhole/internal/version.Version=$version" \
 	-o "$stage/$name/keyhole" ./cmd/keyhole
-for f in README.md LICENSE; do
-	if [ -f "$f" ]; then cp "$f" "$stage/$name/"; fi
-done
+cp README.md LICENSE "$stage/$name/"
+sh scripts/third-party-licenses.sh vendor "$(go env GOROOT)" >"$stage/$name/THIRD_PARTY_LICENSES"
 
 checksum() {
 	if command -v sha256sum >/dev/null 2>&1; then
@@ -66,9 +66,7 @@ if [ -z "$glibc" ]; then
 fi
 mkdir "$stage/pkg" "$stage/pkg/doc"
 cp "$stage/$name/keyhole" "$stage/pkg/"
-for f in README.md LICENSE; do
-	if [ -f "$stage/$name/$f" ]; then cp "$stage/$name/$f" "$stage/pkg/doc/"; fi
-done
+cp "$stage/$name/README.md" "$stage/$name/LICENSE" "$stage/$name/THIRD_PARTY_LICENSES" "$stage/pkg/doc/"
 for p in deb rpm; do
 	KEYHOLE_VERSION=$version KEYHOLE_ARCH=$arch KEYHOLE_STAGE=$stage/pkg KEYHOLE_GLIBC=$glibc \
 		CGO_ENABLED=0 GOOS= GOARCH= GOFLAGS= go run "$NFPM" package \

@@ -1,6 +1,6 @@
 # 0014. Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive
 
-Status: Accepted
+Status: Accepted, amended by 0024
 
 ## Context
 

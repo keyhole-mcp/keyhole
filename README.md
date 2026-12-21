@@ -1,5 +1,9 @@
 # keyhole
 
+[![CI](https://github.com/keyhole-mcp/keyhole/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/keyhole-mcp/keyhole/actions/workflows/ci.yml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/keyhole-mcp/keyhole/badge)](https://scorecard.dev/viewer/?uri=github.com/keyhole-mcp/keyhole)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 Agent harnesses such as Claude Code and Codex start MCP servers themselves and want their secrets as plain environment variables or values in config files. Those files leak through git and backups, and the agent itself (an LLM with shell access, possibly prompt-injected) can read them and send them elsewhere.
 
 keyhole is a user daemon plus a client CLI in one binary. A project commits a `keyhole.json` that holds only references such as `${op://Private/GitHub/token}`. The daemon resolves them from a password manager (1Password, the OS keyring) after you approve the server in a native dialog. It runs or proxies the MCP servers and serves each project as local Streamable HTTP endpoints. The client writes the harness config (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex). That file contains only `127.0.0.1` URLs and an endpoint token, is ignored by git, and never contains a secret.
@@ -139,9 +143,15 @@ sha256sum -c "keyhole_${VERSION}_linux_$ARCH.rpm.sha256"
 sudo dnf install "./keyhole_${VERSION}_linux_$ARCH.rpm"
 ```
 
-The packages install `/usr/bin/keyhole` and the README under `/usr/share/doc/keyhole/`, and need the glibc version the release was built against (the package manager says which if yours is older; the tarball binary has the same need). They do not set up or restart the service (see [Run the daemon at login](#run-the-daemon-at-login)): after upgrading the package, restart a running service with `systemctl --user restart keyhole.service`, and run `keyhole service uninstall` before removing the package.
+The packages install `/usr/bin/keyhole`, and the README, `LICENSE` and `THIRD_PARTY_LICENSES` under `/usr/share/doc/keyhole/`, and need the glibc version the release was built against (the package manager says which if yours is older; the tarball binary has the same need). They do not set up or restart the service (see [Run the daemon at login](#run-the-daemon-at-login)): after upgrading the package, restart a running service with `systemctl --user restart keyhole.service`, and run `keyhole service uninstall` before removing the package.
 
 macOS, or Linux without a package manager: download `keyhole_<version>_<os>_<arch>.tar.gz` and its `.sha256` file the same way, check it with `shasum -a 256 -c` (macOS) or `sha256sum -c`, and copy the `keyhole` binary from the archive to a directory on your `PATH`.
+
+Each tarball and package of releases after v1.4.0 also has a signed build provenance attestation, which shows it was built from this repository by its release workflow. To check one, with the [GitHub CLI](https://cli.github.com/):
+
+```
+gh attestation verify "keyhole_${VERSION}_linux_$ARCH.deb" --repo keyhole-mcp/keyhole --signer-workflow keyhole-mcp/keyhole/.github/workflows/release.yml
+```
 
 With Go:
 
@@ -441,6 +451,14 @@ This mode gives no protection against an unsandboxed agent, which can run the sa
 - A backend fails to start: the daemon logs (JSON on stderr, so the journal or `~/Library/Logs/keyhole.log`) carry a `backend start failed` warning with the `server`, `profile` and error (repeats of the same error are dropped for 30 s), and each line the backend writes to stderr as an `info` record with its `server` name. A backend that prints its own secrets to stderr puts them in that log; set `log_level = "warn"` to drop those lines.
 - `apply` reports `error: server "x": command "y" not found`, or a backend is not found after a `PATH` change: the installed service resolves commands with the `PATH` captured at `keyhole service install`, and a daemon started with `keyhole daemon` with the `PATH` it was started with; either can differ from your shell's. From a shell whose `PATH` has the command, run `keyhole service install` again or restart `keyhole daemon`, or use an absolute `command`.
 - 1Password prompts or errors: unlock the desktop app and check `account`; test with `keyhole secret test`. After the app restarts or relocks, the next connection retries on its own. After you denied the prompt by mistake, run `keyhole status --flush-secrets` to be asked again at once.
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in public issues.
+
+## License
+
+keyhole is licensed under the [Apache License 2.0](LICENSE). Release tarballs and packages include the licenses of the third-party code built into the binary in `THIRD_PARTY_LICENSES`.
 
 ## Development
 
