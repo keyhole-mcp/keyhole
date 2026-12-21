@@ -1,0 +1,27 @@
+# actions/dependency-review-action (.github/workflows/dependency-review.yml).
+# Fails a pull request that adds or updates a dependency with a known
+# vulnerability of any severity, or with a license not listed here.
+fail-on-severity: low
+fail-on-scopes: [runtime, development, unknown]
+# Permissive licenses only. The keyhole binary today uses MIT, ISC,
+# BSD-2-Clause, BSD-3-Clause and Apache-2.0 (golang.org/x and protobuf add
+# Google's patent grant; the MCP Go SDK's documentation is CC-BY-4.0). The
+# rest appear only in the release tooling under release/, which is never
+# shipped.
+allow-licenses:
+  - Apache-2.0
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - ISC
+  - MIT
+  - LicenseRef-scancode-google-patent-license-golang
+  - CC-BY-4.0
+  - 0BSD
+  - Artistic-2.0
+  - BlueOak-1.0.0
+  - CC-BY-3.0
+  - CC0-1.0
+  - JSON
+  - PSF-2.0
+  - Python-2.0
+  - Unlicense

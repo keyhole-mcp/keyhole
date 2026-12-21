@@ -1,9 +1,10 @@
 VERSION ?= dev
 # Keep in sync with the golangci-lint version in .github/workflows/ci.yml.
 GOLANGCI_LINT_VERSION := v2.16.0
+GOVULNCHECK_VERSION := v1.11.0
 LDFLAGS := -X github.com/keyhole-mcp/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup vendor build test test-integration lint fmt hooks-test release-snapshot packages-test
+.PHONY: setup vendor build test test-integration lint vulncheck fmt hooks-test licenses-test release-snapshot packages-test
 
 setup:
 	git config core.hooksPath .githooks
@@ -23,11 +24,17 @@ test-integration:
 lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 fmt:
 	git ls-files -z --cached --others --exclude-standard '*.go' ':!vendor' | xargs -0 gofmt -w
 
 hooks-test:
 	sh scripts/test-hooks.sh
+
+licenses-test:
+	sh scripts/test-licenses.sh
 
 release-snapshot:
 	sh scripts/build-release.sh 0.0.0-snapshot $$(go env GOOS) $$(go env GOARCH)

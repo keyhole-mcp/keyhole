@@ -1,0 +1,45 @@
+# Dependabot version updates: weekly, one grouped pull request per ecosystem.
+# Security updates (repository setting) use the same commit messages.
+# Commit messages follow Conventional Commits, which CI checks: Go module
+# updates change the shipped binary, so they are fix(deps) and release a
+# patch; action and release-tooling updates are ci(deps) and build(deps) and
+# release nothing. Every pull request goes through the review process in
+# AGENTS.md before it is merged.
+version: 2
+updates:
+  # Dependabot runs `go mod vendor` itself when vendor/ exists, so the
+  # vendor directory stays in step with go.mod (ADR 0013).
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        patterns: ["*"]
+    commit-message:
+      prefix: fix
+      include: scope
+
+  # Keeps the full-SHA pins and their version comments current (ADR 0014).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  # semantic-release and its plugins, locked in release/pnpm-lock.yaml.
+  - package-ecosystem: npm
+    directory: /release
+    schedule:
+      interval: weekly
+    groups:
+      release-tooling:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
