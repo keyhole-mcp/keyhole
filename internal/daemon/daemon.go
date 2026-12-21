@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 	"github.com/keyhole-mcp/keyhole/internal/config"
 	"github.com/keyhole-mcp/keyhole/internal/control"
 	"github.com/keyhole-mcp/keyhole/internal/dataplane"
+	"github.com/keyhole-mcp/keyhole/internal/events"
+	desktop "github.com/keyhole-mcp/keyhole/internal/notify"
 	"github.com/keyhole-mcp/keyhole/internal/paths"
 	"github.com/keyhole-mcp/keyhole/internal/profile"
 	"github.com/keyhole-mcp/keyhole/internal/proxy"
@@ -43,6 +46,9 @@ type Overrides struct {
 	Providers []secrets.Provider
 	Now       func() time.Time
 	Logger    *slog.Logger
+	// Notifier replaces the desktop notifier when
+	// notifications.desktop is on.
+	Notifier events.Notifier
 }
 
 // live is the in-memory serving state of one profile.
@@ -62,6 +68,7 @@ type daemon struct {
 	mgr      *backend.Manager
 	store    *profile.Store
 	addr     string // actual data-plane address
+	events   *events.Recorder
 
 	mu     sync.RWMutex
 	closed bool           // set by closeAll; later mutations fail
@@ -104,8 +111,18 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 		}
 		approver = guiApprover{gui: gui, cli: d.queue}
 	}
+	var notifier events.Notifier
+	if cfg.Notifications.Desktop {
+		notifier = deps.Notifier
+		if notifier == nil {
+			notifier = desktop.New()
+		}
+	}
+	d.events = events.NewRecorder(events.Options{Notifier: notifier, Now: d.now, Log: d.log})
+	defer d.events.Close()
+
 	d.gate = approval.NewGate(approver, cfg.Approval, time.Duration(cfg.Timeouts.Approval))
-	d.mgr = backend.NewManager(backend.Deps{Resolver: d.resolver, Gate: d.gate, Env: cfg.Env, Now: d.now, Log: d.log},
+	d.mgr = backend.NewManager(backend.Deps{Resolver: d.resolver, Gate: d.gate, Env: cfg.Env, Now: d.now, Log: d.log, Report: d.report},
 		time.Duration(cfg.Timeouts.BackendIdle))
 	defer d.mgr.Close()
 
@@ -128,7 +145,7 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 		return err
 	}
 	d.addr = dln.Addr().String()
-	cln, err := control.Listen(dirs.SocketPath())
+	cln, err := control.ListenReport(dirs.SocketPath(), d.report)
 	if err != nil {
 		_ = dln.Close()
 		return err
@@ -154,7 +171,9 @@ func Run(ctx context.Context, cfg config.Config, dirs paths.Dirs, deps Overrides
 			stop()
 		}()
 	}
-	serve("data plane", func() error { return dataplane.ServeListener(sctx, dln, dataplane.NewHandler(d, d.addr)) })
+	serve("data plane", func() error {
+		return dataplane.ServeListener(sctx, dln, dataplane.NewHandler(d, d.addr, dataplane.WithReport(d.report)))
+	})
 	serve("control", func() error { return control.ServeListener(sctx, cln, control.NewHandler(d)) })
 	wg.Add(1)
 	go func() {
@@ -596,12 +615,32 @@ func (d *daemon) List() []control.ProfileStatus {
 
 // Status implements control.Service.
 func (d *daemon) Status() control.StatusResponse {
+	evs, dropped := d.events.List()
 	return control.StatusResponse{
-		Profiles:  d.List(),
-		Backends:  d.mgr.Stats(),
-		Providers: d.resolver.Schemes(),
-		Pending:   d.gate.Pending(),
+		Profiles:      d.List(),
+		Backends:      d.mgr.Stats(),
+		Providers:     d.resolver.Schemes(),
+		Pending:       d.gate.Pending(),
+		Events:        evs,
+		EventsDropped: dropped,
 	}
+}
+
+// AckEvents implements control.Service.
+func (d *daemon) AckEvents(upTo uint64) { d.events.Ack(upTo) }
+
+// report records a security event, filling in the profile's project
+// directory and, for an auto-deny, the denial limit.
+func (d *daemon) report(k events.Kind, s events.Source) {
+	if s.Project == "" && s.Profile != "" && d.store != nil {
+		if p, ok := d.store.Get(s.Profile); ok {
+			s.Project = p.ProjectDir
+		}
+	}
+	if k == events.AutoDenied && s.Detail == "" {
+		s.Detail = strconv.Itoa(d.cfg.Approval.MaxDenials)
+	}
+	d.events.Report(k, s)
 }
 
 // FlushSecrets implements control.Service.

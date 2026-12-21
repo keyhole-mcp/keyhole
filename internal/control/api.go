@@ -10,6 +10,7 @@ import (
 
 	"github.com/keyhole-mcp/keyhole/internal/approval"
 	"github.com/keyhole-mcp/keyhole/internal/backend"
+	"github.com/keyhole-mcp/keyhole/internal/events"
 	"github.com/keyhole-mcp/keyhole/internal/spec"
 )
 
@@ -61,6 +62,16 @@ type StatusResponse struct {
 	Backends  []backend.Stat          `json:"backends"`
 	Providers []string                `json:"providers"`
 	Pending   []approval.PendingEntry `json:"pending"`
+	// Events are the unacknowledged security events, oldest first, and
+	// EventsDropped the number dropped from the full list since the last
+	// acknowledgement.
+	Events        []events.Event `json:"events"`
+	EventsDropped int            `json:"eventsDropped"`
+}
+
+// AckRequest acknowledges the security events with ID <= UpTo.
+type AckRequest struct {
+	UpTo uint64 `json:"upTo"`
 }
 
 // ApprovalsResponse lists remembered approvals and requests waiting for a
@@ -89,6 +100,7 @@ type Service interface {
 	Deny(id string) error
 	SetManaged(id string, names []string) error
 	Prune() ([]string, error)
+	AckEvents(upTo uint64)
 }
 
 // Error is an API error with its HTTP status. The client returns it for

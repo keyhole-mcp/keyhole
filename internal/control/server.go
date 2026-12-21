@@ -55,6 +55,14 @@ func NewHandler(svc Service) http.Handler {
 		ids, err := svc.Prune()
 		reply(w, PruneResponse{Removed: ids}, err)
 	})
+	mux.HandleFunc("POST /v1/events/ack", func(w http.ResponseWriter, r *http.Request) {
+		var req AckRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		svc.AckEvents(req.UpTo)
+		reply(w, nil, nil)
+	})
 	mux.HandleFunc("GET /v1/approvals", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, svc.Approvals(), nil)
 	})

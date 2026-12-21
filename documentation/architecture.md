@@ -326,12 +326,30 @@ The server's `instructions` (`builtin.Instructions`, in the initialize result, w
 | `PUT /v1/profiles/{id}/managed` | JSON array of names emitted into the harness file. |
 | `DELETE /v1/profiles/{id}` | Remove a profile. |
 | `GET /v1/profiles` | List profiles. |
-| `GET /v1/status` | Profiles, backends, providers, pending approvals. |
+| `GET /v1/status` | Profiles, backends, providers, pending approvals, unacknowledged security events and the number dropped. |
+| `POST /v1/events/ack` | `{"upTo": id}`: acknowledge the security events with ID up to `id`. |
 | `POST /v1/secrets/flush` | Flush the secret cache. |
 | `POST /v1/prune` | Prune; returns removed ids. |
 | `GET /v1/approvals` | Approved and pending. |
 | `DELETE /v1/approvals/{profile}/{server}` | Revoke and stop the backend; 404 for an unknown profile or server. |
 | `POST /v1/approvals/pending/{id}/approve`, `/deny` | 403 unless `approval.headless = "cli"`. |
+
+### Security events
+
+- `internal/events`: the `Recorder` gets every security event through an `events.ReportFunc`, which the daemon passes to each source. Before recording, the daemon fills in the profile's project directory and, for an auto-deny, `max_denials`.
+- Sources:
+  - `control` (`ListenReport`): a peer of another uid (`control_other_user`, with the uid), or one whose credentials cannot be read (`control_peer_unknown`).
+  - `dataplane` (`WithReport`): a foreign Host or Origin (`dataplane_forbidden`), and a wrong token for an existing endpoint (`dataplane_bad_token`). A missing token and an unknown profile are not reported.
+  - `upstream` (`Handlers.RedirectRefused`, through `backend`): a refused cross-origin redirect (`redirect_refused`).
+  - `backend.Manager.Acquire`: a start refused with `ErrAutoDenied` (`auto_denied`). `keyhole apply` does not report it.
+- Events carry the kind, profile, server, project and a short summary and body (`events.Text`), never a secret value, token, header value or URL.
+- Repeats of the same kind, profile and server merge into one entry with a count and get a new, higher ID. `Ack(upTo)` therefore keeps a repeat that arrived after `keyhole status` printed. At most 100 entries are kept; the oldest are dropped and counted. The list is memory-only.
+- A desktop notification is shown at most once per kind, profile and server per 10 minutes, and `auto_denied` once per profile and server per daemon run. Notifications go through a 16-entry queue to one sender goroutine with a 5 s timeout, so `Report` never blocks. When the queue is full, the notification is dropped and the event stays listed. A failing notifier is logged at debug level once per streak of failures.
+- Control-socket and auto-deny events are already logged where they happen. For the other kinds, the recorder writes one `security event` warning per key per 10 minutes.
+- `internal/notify`:
+  - Linux calls `org.freedesktop.Notifications.Notify` (app `keyhole`, icon `dialog-warning`, urgency critical for the control-socket and `dataplane_forbidden` events, normal otherwise, body markup-escaped). It uses a fresh `godbus` connection to the daemon's own `DBUS_SESSION_BUS_ADDRESS`, never one taken from the systemd user manager.
+  - macOS runs `/usr/bin/osascript` with `display notification` and the texts as argv.
+  - With `[notifications] desktop = false`, no notifier is used.
 
 ### Daemon
 
@@ -425,6 +443,8 @@ flowchart TB
 - The endpoint token only lets a caller make tool calls the agent may make anyway; it stops other users and keeps one project's harness from calling another project's endpoint by accident. It does not stop a process of the same user, which can read every token from the state file (see the table below). The data plane binds loopback only and checks Host and Origin against DNS rebinding.
 
 A determined same-UID, unsandboxed attacker can defeat any user-space daemon. In particular:
+
+- **Security events.** Notifications and the `keyhole status` list report attacks from other users, web pages and remote servers. A process of the same user can acknowledge events through the control socket, so the list is not evidence against it.
 
 - **Keyring items.** The keyring provider protects files and git, but not against an unsandboxed agent. Keyring items carry no per-app access control on either platform: the Secret Service API has none, and on macOS go-keyring writes and reads Keychain items by running `/usr/bin/security`, so the item's access list trusts that tool rather than keyhole, and any same-user process can read the item with `security find-generic-password` without a prompt. This includes a 1Password service-account token stored there, which gives its holder the service account's vault access without any prompt.
 - **Backend environments** are readable through `/proc/<pid>/environ`. Backends are not hardened.

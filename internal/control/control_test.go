@@ -68,6 +68,7 @@ func (f *fakeSvc) SetManaged(id string, names []string) error {
 	return f.rec("managed " + id)
 }
 func (f *fakeSvc) Prune() ([]string, error) { return []string{"gone-1"}, f.rec("prune") }
+func (f *fakeSvc) AckEvents(upTo uint64)    { _ = f.rec("ack " + strconv.FormatUint(upTo, 10)) }
 
 func sockPath(t *testing.T) string {
 	t.Helper()
@@ -390,5 +391,22 @@ func TestPeerOtherUserReports(t *testing.T) {
 	defer mu.Unlock()
 	if len(got) == 0 || got[0].Detail != strconv.Itoa(os.Getuid()) {
 		t.Fatalf("reported %+v, want Detail = our uid", got)
+	}
+}
+
+func TestEventsAckRoundTrip(t *testing.T) {
+	svc := &fakeSvc{}
+	p, c := serve(t, svc)
+	if err := c.AckEvents(7); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	calls := append([]string(nil), svc.calls...)
+	svc.mu.Unlock()
+	if len(calls) != 1 || calls[0] != "ack 7" {
+		t.Fatalf("calls %v", calls)
+	}
+	if code, _ := rawDo(t, p, "POST", "/v1/events/ack", `not json`); code != 400 {
+		t.Fatalf("malformed ack: %d", code)
 	}
 }

@@ -56,6 +56,7 @@ func (e *cliEnv) startDaemon(answer bool) {
 		e.t.Fatal(err)
 	}
 	cfg.Listen = "127.0.0.1:0"
+	cfg.Notifications.Desktop = false // tests never notify the real desktop
 	prov := &secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": secretValue}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
