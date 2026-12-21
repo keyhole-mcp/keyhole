@@ -20,6 +20,16 @@ echo 'A-NOTICE-TEXT' >"$tmp/v1/example.com/a/NOTICE"
 echo 'not a license' >"$tmp/v1/example.com/a/a.go"
 echo 'B-LICENSE-TEXT' >"$tmp/v1/example.com/b/v2/LICENSE.txt"
 echo 'B-PATENTS-TEXT' >"$tmp/v1/example.com/b/v2/PATENTS"
+# A package directory inside a module with its own license (copied code
+# with another copyright holder), and a source file named like a license.
+mkdir -p "$tmp/v1/example.com/a/internal/copied"
+echo 'A-NESTED-LICENSE-TEXT' >"$tmp/v1/example.com/a/internal/copied/LICENSE"
+echo 'package a // LICENSE-GO-SOURCE' >"$tmp/v1/example.com/a/license.go"
+# Module example.com/c contains the root of another module, example.com/c/v3:
+# each license belongs to its own module only.
+mkdir -p "$tmp/v1/example.com/c/v3"
+echo 'C-LICENSE-TEXT' >"$tmp/v1/example.com/c/LICENSE"
+echo 'C3-LICENSE-TEXT' >"$tmp/v1/example.com/c/v3/LICENSE"
 cat >"$tmp/v1/modules.txt" <<'EOF'
 # example.com/a v1.2.3
 ## explicit; go 1.22
@@ -27,6 +37,12 @@ example.com/a
 # example.com/b/v2 v2.0.0 => example.com/fork/b/v2 v2.0.1
 ## explicit; go 1.22
 example.com/b/v2/sub
+# example.com/c v1.0.0
+## explicit; go 1.22
+example.com/c
+# example.com/c/v3 v3.0.0
+## explicit; go 1.22
+example.com/c/v3
 # example.com/unused v0.1.0
 ## explicit; go 1.22
 EOF
@@ -40,6 +56,13 @@ for want in 'Go standard library go1.99.1' GO-LICENSE-TEXT GO-PATENTS-TEXT \
 	grep -qF "$want" "$tmp/out1" || bad "output lacks: $want"
 done
 grep -qF 'not a license' "$tmp/out1" && bad "output includes a source file"
+grep -qF 'LICENSE-GO-SOURCE' "$tmp/out1" && bad "output includes a source file named like a license"
+grep -qF -- '--- example.com/a/internal/copied/LICENSE ---' "$tmp/out1" ||
+	bad "output lacks a license nested in a package directory"
+grep -qF 'A-NESTED-LICENSE-TEXT' "$tmp/out1" || bad "output lacks the nested license text"
+[ "$(grep -c 'C3-LICENSE-TEXT' "$tmp/out1")" = 1 ] || bad "a nested module's license is not listed exactly once"
+grep -qF -- '--- example.com/c/v3/LICENSE ---' "$tmp/out1" || bad "a nested module's license lacks its heading"
+grep -qF -- '--- example.com/c/LICENSE ---' "$tmp/out1" || bad "the outer module's license lacks its heading"
 grep -qF 'example.com/unused' "$tmp/out1" && bad "output includes a module without packages"
 # Each file's text follows its heading.
 awk '/^--- example.com\/a\/NOTICE ---$/ { want = 1; next }
@@ -55,6 +78,14 @@ if sh "$script" "$tmp/v2" "$tmp/goroot" >/dev/null 2>"$tmp/err2"; then
 	bad "module without a license accepted"
 fi
 grep -qF example.com/nolicense "$tmp/err2" || bad "error does not name the module: $(cat "$tmp/err2")"
+
+# A source file named like a license does not count as one.
+mkdir -p "$tmp/v3/example.com/onlysource"
+echo 'package x' >"$tmp/v3/example.com/onlysource/license.go"
+printf '# example.com/onlysource v1.0.0\n## explicit\nexample.com/onlysource\n' >"$tmp/v3/modules.txt"
+if sh "$script" "$tmp/v3" "$tmp/goroot" >/dev/null 2>&1; then
+	bad "license.go accepted as a license file"
+fi
 
 # A Go root without a license fails.
 mkdir "$tmp/emptygoroot"

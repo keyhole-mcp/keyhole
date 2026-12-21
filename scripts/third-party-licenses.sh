@@ -3,9 +3,12 @@
 # third-party-licenses.sh <vendor-dir> <goroot> > THIRD_PARTY_LICENSES
 # Covers the Go standard library (LICENSE and PATENTS from <goroot>) and
 # every module in <vendor-dir>/modules.txt that has vendored packages, with
-# each license, notice and patents file `go mod vendor` copied from the
-# module root. Fails, naming the module, when a module or the Go root has
-# no license file, so a new dependency cannot ship without one.
+# each license, copyright, notice and patents file `go mod vendor` copied
+# into the module's directory, at its root or in a package directory (code
+# copied from elsewhere with its own license), but not inside the directory
+# of another vendored module. Fails, naming the module, when a module or
+# the Go root has no license file, so a new dependency cannot ship without
+# one.
 set -eu
 
 [ $# -eq 2 ] || { echo "usage: $0 <vendor-dir> <goroot>" >&2; exit 2; }
@@ -15,12 +18,33 @@ vendor=$1 goroot=$2
 
 rule='================================================================'
 
-# section <heading> <dir> <label>: print every license-like file directly
-# in <dir> under <heading>, each headed with <label>/<file name>.
+# license_files [-root] <dir> [<skip>...]: list the license-like files in
+# <dir> (only directly in it with -root), as paths relative to <dir>,
+# leaving out files under the relative directories <skip>. A name counts
+# when it starts with one of the words `go mod vendor` keeps and is not a
+# source file, so license.go does not.
+license_files() {
+	depth=
+	if [ "$1" = -root ]; then depth='-maxdepth 1'; shift; fi
+	dir=$1; shift
+	# shellcheck disable=SC2086 # $depth is empty or two words
+	(cd "$dir" && find . $depth -type f) | sed 's|^\./||' | awk -v skip="$*" '
+		BEGIN { n = split(skip, sk, " ") }
+		{
+			for (i = 1; i <= n; i++) if (index($0, sk[i] "/") == 1) next
+			b = tolower($0); sub(/.*\//, "", b)
+			if (b !~ /^(copying|copyleft|copyright|legal|licen[cs]e|notice|patents)([-._][a-z0-9-]+)*$/) next
+			if (b ~ /\.(go|s|c|h|cc|cpp|m|py|js|ts|sh|json|ya?ml|mod|sum)$/) next
+			print
+		}' | sort
+}
+
+# section <heading> <dir> <label> <files>: print each of the newline-
+# separated <files> (relative to <dir>) under <heading>, each headed with
+# <label>/<file>.
 section() {
-	files=$(find "$2" -maxdepth 1 -type f | sed 's|.*/||' |
-		grep -iE '^(copying|copyleft|copyright|legal|licen[cs]e|notice|patents)' | sort || true)
-	if ! printf '%s\n' "$files" | grep -qiE '^(copying|copyleft|copyright|licen[cs]e)'; then
+	files=$4
+	if ! printf '%s\n' "$files" | sed 's|.*/||' | grep -qiE '^(copying|copyleft|copyright|licen[cs]e)'; then
 		echo "third-party-licenses: no license file for $1 in $2" >&2
 		return 1
 	fi
@@ -40,7 +64,7 @@ the licenses below.
 EOF
 
 gover=$(sed -n 1p "$goroot/VERSION" 2>/dev/null || true)
-section "Go standard library ${gover:-(unknown version)}" "$goroot" go
+section "Go standard library ${gover:-(unknown version)}" "$goroot" go "$(license_files -root "$goroot")"
 
 # Module header lines ("# path version [=> replacement version]") of the
 # modules that have at least one vendored package, tab-separated from the
@@ -53,9 +77,15 @@ modules=$(awk '
 
 status=0
 tab=$(printf '\t')
+paths=$(printf '%s\n' "$modules" | cut -f1)
 while IFS="$tab" read -r path hdr; do
 	[ -n "$path" ] || continue
-	section "$hdr" "$vendor/$path" "$path" || status=1
+	# The directories of other vendored modules inside this one, such as
+	# example.com/m/v2 inside example.com/m, belong to those modules.
+	skip=$(printf '%s\n' "$paths" | awk -v p="$path/" 'index($0, p) == 1 { print substr($0, length(p) + 1) }')
+	# shellcheck disable=SC2086 # module paths contain no spaces
+	files=$(license_files "$vendor/$path" $skip)
+	section "$hdr" "$vendor/$path" "$path" "$files" || status=1
 done <<EOF
 $modules
 EOF
