@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/events"
 )
 
 // Endpoint is one served MCP server: a proxy endpoint or the built-in server.
@@ -61,8 +62,13 @@ type Option func(*router)
 // WithSessionTimeout sets the idle timeout of stateful sessions.
 func WithSessionTimeout(d time.Duration) Option { return func(r *router) { r.sessionTimeout = d } }
 
+// WithReport reports refused requests as security events: a foreign Host
+// or Origin, and a wrong (not a missing) token for an existing endpoint.
+func WithReport(f events.ReportFunc) Option { return func(r *router) { r.report = f } }
+
 type router struct {
 	sessionTimeout time.Duration
+	report         events.ReportFunc
 
 	reg        Registry
 	listenAddr string
@@ -82,6 +88,9 @@ func NewHandler(reg Registry, listenAddr string, opts ...Option) *Handler {
 	mux.HandleFunc("/p/{profile}/{server}/mcp", r.serve)
 	return &Handler{r: r, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if !hostAllowed(req.Host, listenAddr) || !originAllowed(req.Header.Get("Origin"), listenAddr) {
+			if r.report != nil {
+				r.report(events.DataplaneForbidden, events.Source{})
+			}
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -97,7 +106,12 @@ func (r *router) serve(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	if !bearerOK(req.Header.Get("Authorization"), token) {
+	if auth := req.Header.Get("Authorization"); !bearerOK(auth, token) {
+		// A request without a token is often a client probing for
+		// authentication, not an attack; only a wrong token is reported.
+		if auth != "" && r.report != nil {
+			r.report(events.DataplaneBadToken, events.Source{Profile: profile, Server: server})
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

@@ -70,7 +70,7 @@ func TestHeaderRTInjectsOnlyForConfiguredOrigin(t *testing.T) {
 // The client keyhole hands to the SDK must refuse cross-origin redirects on its
 // own, independent of the SDK's default redirect policy.
 func TestHTTPClientRefusesCrossOriginRedirect(t *testing.T) {
-	var sawAuth, hits atomic.Int32
+	var sawAuth, hits, refused atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if r.Header.Get("Authorization") != "" {
@@ -89,7 +89,7 @@ func TestHTTPClientRefusesCrossOriginRedirect(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	c, err := newHTTPClient(ts.URL+"/same", map[string]secrets.Value{"Authorization": secrets.NewValue("Bearer x")})
+	c, err := newHTTPClient(ts.URL+"/same", map[string]secrets.Value{"Authorization": secrets.NewValue("Bearer x")}, func() { refused.Add(1) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,5 +104,8 @@ func TestHTTPClientRefusesCrossOriginRedirect(t *testing.T) {
 	}
 	if hits.Load() != 0 || sawAuth.Load() != 0 {
 		t.Fatalf("redirect target contacted: %d hits, %d with Authorization", hits.Load(), sawAuth.Load())
+	}
+	if refused.Load() != 1 {
+		t.Fatalf("refusal hook called %d times, want 1 (not for the same-origin hop)", refused.Load())
 	}
 }
