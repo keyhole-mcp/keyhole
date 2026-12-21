@@ -1,8 +1,6 @@
 name: CI
 on:
   pull_request:
-    # ready_for_review: marking a draft ready runs the macOS legs it skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -15,11 +13,9 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# macOS minutes count 10x against the private repository's Actions
-# allowance, so draft pull requests run only the Linux legs; the macOS legs
-# run once the pull request is ready for review, and on main (which the
-# release workflow needs). test and release-build run only when the push
-# changes code (see the changes job). ADR 0020.
+# Every run that changes code runs the full matrix, macOS legs included,
+# drafts too (ADR 0025). test and release-build run only when the push
+# changes code (see the changes job, ADR 0020).
 jobs:
   # Decides whether the push changes anything but documentation, and lints
   # the pull request's commit messages, which docs-only changes need too.
@@ -75,7 +71,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     strategy:
       matrix:
-        os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,16 +105,19 @@ jobs:
       - name: license script tests
         run: sh scripts/test-licenses.sh
 
-  # The release build on the same four runner/target legs as release.yml
-  # (only the two Linux legs on a draft pull request), with a snapshot
-  # version and no upload, so runner availability and the darwin/amd64 CGO
-  # cross-build are exercised before any release.
+  # The release build on the same four runner/target legs as release.yml,
+  # with a snapshot version and no upload, so runner availability and the
+  # darwin/amd64 CGO cross-build are exercised before any release.
   release-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     strategy:
       matrix:
-        include: ${{ fromJSON(github.event.pull_request.draft && '[{"runner":"ubuntu-latest","os":"linux","arch":"amd64"},{"runner":"ubuntu-24.04-arm","os":"linux","arch":"arm64"}]' || '[{"runner":"ubuntu-latest","os":"linux","arch":"amd64"},{"runner":"ubuntu-24.04-arm","os":"linux","arch":"arm64"},{"runner":"macos-latest","os":"darwin","arch":"arm64"},{"runner":"macos-latest","os":"darwin","arch":"amd64"}]') }}
+        include:
+          - { runner: ubuntu-latest, os: linux, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
+          - { runner: macos-latest, os: darwin, arch: arm64 }
+          - { runner: macos-latest, os: darwin, arch: amd64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,6 +161,8 @@ jobs:
   # jobs count as passed. Every new job in this workflow goes into `needs`.
   ci-ok:
     needs: [changes, test, release-build, links]
+    # always(): without it a failed need would skip ci-ok, and the ruleset
+    # counts a skipped required check as passed.
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

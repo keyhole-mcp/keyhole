@@ -1,6 +1,6 @@
 # 0020. CI minute budget: macOS on ready pull requests, builds only for code
 
-Status: Accepted
+Status: Accepted, amended by 0025
 
 ## Context
 
