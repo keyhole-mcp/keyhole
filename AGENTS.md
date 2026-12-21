@@ -178,8 +178,15 @@ In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/age
    - Docs updated per the documentation rules, and accurate.
 4. **Findings** are graded Critical, Important or Minor, each with file:line, a concrete failure scenario and a suggested fix. The reviewer also states what it verified clean and which commands it ran, with their results, and lists out-of-scope observations separately. Critical and Important are fixed before the change is pushed for others to build on, marked ready or merged. Minor ones are fixed or listed in the pull request description.
 5. **Fixes are re-reviewed.** A fix round gets its own review of the fix range only (`FIX_BASE..HEAD`), checking that each finding is resolved and nothing new broke. A reviewer's out-of-scope observations are recorded in the pull request, not folded into the fix.
-6. **Before merging to `main`,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging triggers a release, so this review also confirms the release workflow is ready.
-7. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and manual checks still to do.
+6. **Before marking ready,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging can trigger a release, so this review also confirms the release workflow is ready.
+7. **Ready for review.** The author marks the pull request ready (`gh pr ready`) without asking the operator once all of these hold, and then tells the operator it is ready to merge. Only the operator merges.
+   - The reviews cover the pull request's current head: the whole-branch review, plus a fix-round review of any commit pushed after it, with no open Critical or Important findings.
+   - CI passed on the head commit, including the checks the `main` ruleset requires (`ci-ok`, `govulncheck`, `dependency-review`). A macOS job that GitHub cancelled because no runner picked it up ("not acquired by Runner") is re-run with `gh run rerun <run-id> --failed`; it counts neither as passed nor as a failure of the change.
+   - Every manual check the change needs before a release, such as the Linux 1Password check under Testing rules, or that a review asked for, is done and its result is in the pull request. The operator runs the checks that need a person.
+   - The pull request description is up to date (step 8).
+
+   A push after the pull request is ready needs all of this again before it is merged.
+8. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and each manual check with its result, or as still to do while the pull request is a draft.
 
 Documentation-only typo fixes may skip steps 1–5; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
 
