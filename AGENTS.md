@@ -163,7 +163,7 @@ Update this section whenever a package or directory is added or removed.
 
 ## Review process
 
-Every change is reviewed by an independent reviewer before it is pushed to a branch others build on, before a pull request leaves draft, and before merging: a human, or a separate agent session that did not write the change and starts without the author's conversation. Pushing to a draft pull request only to run CI is fine; the review still happens before the change is marked ready. Self-review and green CI do not replace the review. CI runs the full matrix, macOS legs included, on drafts too (ADR 0025), and the `main` ruleset blocks merging until `ci-ok` passes. A pull request that changes only Markdown or `documentation/`, or a push to `main` with no other change since the last release, skips the test and release-build jobs. This applies to small follow-up fixes as much as to features.
+Every change is reviewed by an independent reviewer before it is pushed to a branch others build on, before a pull request leaves draft, and before merging: a human, or a separate agent session that did not write the change and starts without the author's conversation. Pushing to a draft pull request only to run CI is fine; the review still happens before the change is marked ready. Self-review and green CI do not replace the review. CI runs the full matrix, macOS legs included, on drafts too (ADR 0025), and the `main` ruleset blocks merging until its required checks pass. A pull request that changes only Markdown or `documentation/`, or a push to `main` with no other change since the last release, skips the test and release-build jobs. This applies to small follow-up fixes as much as to features.
 
 In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/agents/reviewer.md`). It cannot use the edit tools, and its instructions limit Bash to read-only and verification commands, except for writing its report to a file outside the main clone and all its worktrees when the caller names one (Bash itself can still write, so read-only rests on that instruction). It is pinned to the `opus` model; move it to a stronger model when one becomes available. This section is its checklist. In other harnesses, or by hand, follow the same steps.
 
@@ -178,10 +178,17 @@ In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/age
    - Docs updated per the documentation rules, and accurate.
 4. **Findings** are graded Critical, Important or Minor, each with file:line, a concrete failure scenario and a suggested fix. The reviewer also states what it verified clean and which commands it ran, with their results, and lists out-of-scope observations separately. Critical and Important are fixed before the change is pushed for others to build on, marked ready or merged. Minor ones are fixed or listed in the pull request description.
 5. **Fixes are re-reviewed.** A fix round gets its own review of the fix range only (`FIX_BASE..HEAD`), checking that each finding is resolved and nothing new broke. A reviewer's out-of-scope observations are recorded in the pull request, not folded into the fix.
-6. **Before merging to `main`,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging triggers a release, so this review also confirms the release workflow is ready.
-7. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and manual checks still to do.
+6. **Before marking ready,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging can trigger a release, so this review also confirms the release workflow is ready.
+7. **Marking ready.** The author marks the pull request ready (`gh pr ready`) without asking the operator once all of these hold, and then tells the operator it is ready to merge. Only the operator merges.
+   - The reviews cover the pull request's current head: the whole-branch review, plus a fix-round review of any commit pushed after it, with no open Critical or Important findings.
+   - CI passed on the head commit, including the checks the `main` ruleset requires (`ci-ok`, `govulncheck`, `dependency-review`); a required check its `if:` skipped counts as passed. A macOS job that GitHub cancelled because no runner picked it up ("not acquired by Runner") is re-run with `gh run rerun <run-id> --failed`; it counts neither as passed nor as a failure of the change.
+   - Every manual check that the change needs before a release (such as the Linux 1Password check under Testing rules) or that a review asked for is done and its result is in the pull request. The operator runs the checks that need a person.
+   - The pull request description is up to date (step 8).
 
-Documentation-only typo fixes may skip steps 1–5; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
+   Before pushing to a pull request that is already ready, put it back to draft (`gh pr ready --undo`): GitHub keeps it ready and the ruleset checks only CI, so the operator could merge an unreviewed fix. Mark it ready again once all of the above holds for the new head.
+8. **Record it.** The pull request description says which commit ranges were reviewed, and lists open Minor findings and each manual check with its result, or as still to do while the pull request is a draft.
+
+Documentation-only typo fixes may skip steps 1–6 and the review condition of step 7; anything touching code, tests, CI, release tooling, dependencies or ADR decisions may not.
 
 ## Commit rules
 

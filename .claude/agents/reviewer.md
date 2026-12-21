@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Independent read-only reviewer for keyhole changes. Use for every change before it is pushed for others to build on or marked ready (a draft push only to run CI may come first), for fix-round re-reviews, and for the whole-branch review before merging to main. Give it the commit range (or a package file from AGENTS.md "Review process" step 2) and the requirement being implemented.
+description: Independent read-only reviewer for keyhole changes. Use for every change before it is pushed for others to build on or marked ready (a draft push only to run CI may come first), for fix-round re-reviews, and for the whole-branch review before a pull request is marked ready. Give it the commit range (or a package file from AGENTS.md "Review process" step 2) and the requirement being implemented.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit
 model: opus
