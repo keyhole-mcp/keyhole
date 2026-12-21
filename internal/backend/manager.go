@@ -74,8 +74,10 @@ type Manager struct {
 	byKey    map[Key]*Backend    // holders' current backend
 	lastSlot map[Key]*Backend    // the slot each key last used, for State
 
-	failMu sync.Mutex
-	fails  map[Key]Failure // last failure per key with no later success
+	failMu    sync.Mutex
+	fails     map[Key]Failure // last failure per key with no later success
+	epochs    map[Key]uint64  // per key, dropped by a stop: a start begun before it records no failure
+	nextEpoch uint64
 
 	logMu  sync.Mutex
 	logged map[string]time.Time // start failures logged, by profile, server and message
@@ -97,7 +99,7 @@ func NewManager(deps Deps, idle time.Duration) *Manager {
 	}
 	m := &Manager{deps: deps, idle: idle, done: make(chan struct{}),
 		slots: map[string]*Backend{}, byKey: map[Key]*Backend{}, lastSlot: map[Key]*Backend{},
-		fails: map[Key]Failure{}, logged: map[string]time.Time{}}
+		fails: map[Key]Failure{}, epochs: map[Key]uint64{}, logged: map[string]time.Time{}}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -124,8 +126,10 @@ func NewManager(deps Deps, idle time.Duration) *Manager {
 // message; a cancelled caller or a closed manager is not logged.
 //
 // A failure that is not the gate's (secret resolution, connect, a missing
-// command) is remembered for State until the key's next successful Acquire.
+// command) is remembered for State until the key's next successful Acquire,
+// unless a stop of the key came while it was starting.
 func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, error) {
+	epoch := m.epoch(d.Key)
 	b, err := m.acquire(ctx, d, l)
 	var ge gateError
 	gated := errors.As(err, &ge)
@@ -148,7 +152,7 @@ func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 	case ctx.Err() == nil && !errors.Is(err, ErrClosed):
 		m.logStartFailure(d.Key, err)
 		if !gated {
-			m.recordFailure(err.Error(), d.Key)
+			m.recordFailure(err.Error(), d.Key, epoch)
 		}
 	}
 	return b, err
@@ -176,10 +180,27 @@ type ServerState struct {
 	Backoff         time.Duration // how long the next Acquire waits before connecting; 0 if not at all
 }
 
-func (m *Manager) recordFailure(msg string, k Key) {
+// epoch returns k's current epoch, starting one if a stop dropped it.
+func (m *Manager) epoch(k Key) uint64 {
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	e, ok := m.epochs[k]
+	if !ok {
+		m.nextEpoch++
+		e = m.nextEpoch
+		m.epochs[k] = e
+	}
+	return e
+}
+
+// recordFailure records a failed start begun in epoch, unless a stop of k
+// came since: the stop cleared k's state, and the start's spec may be gone.
+func (m *Manager) recordFailure(msg string, k Key, epoch uint64) {
 	now := m.deps.Now()
 	m.failMu.Lock()
-	m.fails[k] = Failure{Message: msg, At: now}
+	if m.epochs[k] == epoch {
+		m.fails[k] = Failure{Message: msg, At: now}
+	}
 	m.failMu.Unlock()
 }
 
@@ -373,6 +394,11 @@ func (m *Manager) stopWhere(match func(Key) bool) {
 	for k := range m.fails {
 		if match(k) {
 			delete(m.fails, k)
+		}
+	}
+	for k := range m.epochs {
+		if match(k) {
+			delete(m.epochs, k)
 		}
 	}
 	m.failMu.Unlock()

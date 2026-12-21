@@ -187,3 +187,41 @@ func TestStateSharedRestartClearsCrashForAll(t *testing.T) {
 		t.Fatalf("p2 after p1 restarted the shared backend: %+v", st)
 	}
 }
+
+func TestStateDropsFailureOfStartStoppedMeanwhile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(m *backend.Manager, k backend.Key)
+	}{
+		{"server", func(m *backend.Manager, k backend.Key) { m.StopServer(k) }},
+		{"profile", func(m *backend.Manager, k backend.Key) { m.StopProfile(k.Profile) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, time.Minute)
+			e.failN.Store(1)
+			d := e.def("p1", "srv", false)
+			stop := func() { tc.stop(e.m, d.Key) }
+			e.onConn.Store(&stop)
+			if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err == nil {
+				t.Fatal("want failure")
+			}
+			if st := e.m.State(d.Key); st.Failure != nil {
+				t.Fatalf("failure of a start stopped meanwhile recorded: %+v", st)
+			}
+		})
+	}
+}
+
+func TestStateKeepsFailureWhenOtherServerStopped(t *testing.T) {
+	e := newEnv(t, time.Minute)
+	e.failN.Store(1)
+	d := e.def("p1", "srv", false)
+	stop := func() { e.m.StopServer(backend.Key{Profile: "p1", Server: "other"}) }
+	e.onConn.Store(&stop)
+	if _, err := e.m.Acquire(context.Background(), d, backend.Listener{}); err == nil {
+		t.Fatal("want failure")
+	}
+	if st := e.m.State(d.Key); st.Failure == nil {
+		t.Fatalf("failure dropped by another server's stop: %+v", st)
+	}
+}
