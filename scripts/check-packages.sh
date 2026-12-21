@@ -91,7 +91,7 @@ q() { rpm -qp --nosignature --qf "$1" "$base.rpm" 2>/dev/null; }
 [ "$(q '%{VERSION}')" = "$pkgversion" ] || err "rpm Version = $(q '%{VERSION}'), want $pkgversion"
 [ "$(q '%{RELEASE}')" = 1 ] || err "rpm Release = $(q '%{RELEASE}'), want 1"
 [ "$(q '%{ARCH}')" = "$rpmarch" ] || err "rpm Arch = $(q '%{ARCH}'), want $rpmarch"
-requires=$(rpm -qp --nosignature --requires "$base.rpm" 2>/dev/null | grep -v '^rpmlib(')
+requires=$(rpm -qp --nosignature --requires "$base.rpm" 2>/dev/null | grep -v '^rpmlib(' || true)
 [ "$requires" = "glibc >= $glibc" ] || err "rpm requires:
 $requires
 want: glibc >= $glibc"
