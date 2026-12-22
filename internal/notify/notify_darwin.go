@@ -30,7 +30,7 @@ func osascriptNotifyArgs(summary, body string) []string {
 }
 
 func (osascriptNotifier) Notify(ctx context.Context, summary, body string, _ bool) error {
-	if out, err := exec.CommandContext(ctx, osascriptPath, osascriptNotifyArgs(summary, body)...).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, osascriptPath, osascriptNotifyArgs(summary, body)...).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed absolute path; the texts are argv, never script source
 		return fmt.Errorf("notify: osascript: %w (%d bytes of output)", err, len(out))
 	}
 	return nil

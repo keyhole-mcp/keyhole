@@ -8,6 +8,14 @@ linters:
     - misspell
     - bodyclose
     - noctx
+    - gosec
+    - nolintlint
+    - bidichk
+    - durationcheck
+    - nilnesserr
+    - gocheckcompilerdirectives
+    - nilerr
+    - unconvert
   settings:
     errcheck:
       exclude-functions:
@@ -16,6 +24,20 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+    gosec:
+      excludes:
+        # G304 (file path from a variable): keyhole is a CLI and daemon whose
+        # job includes opening paths the user gives it.
+        - G304
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    rules:
+      # Test code and the test helpers build their own fixtures, temp files
+      # and child processes on purpose.
+      - path: '(_test\.go|internal/testutil/|internal/testserver/)'
+        linters: [gosec]
 formatters:
   enable:
     - gofmt

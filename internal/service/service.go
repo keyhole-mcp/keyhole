@@ -37,14 +37,14 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.Runner == nil {
 		o.Runner = func(name string, args ...string) error {
-			out, err := exec.CommandContext(context.Background(), name, args...).CombinedOutput()
+			out, err := exec.CommandContext(context.Background(), name, args...).CombinedOutput() //nolint:gosec // G204: callers pass fixed tool names (systemctl, launchctl), run as argv without a shell
 			return cmdError(name, args, out, err)
 		}
 	}
 	if o.Output == nil {
 		o.Output = func(name string, args ...string) ([]byte, error) {
 			var stderr bytes.Buffer
-			cmd := exec.CommandContext(context.Background(), name, args...)
+			cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // G204: as for Runner above
 			cmd.Stderr = &stderr
 			out, err := cmd.Output()
 			return out, cmdError(name, args, stderr.Bytes(), err)
@@ -77,10 +77,10 @@ func writeFile(path string, content []byte) (existed, changed bool, err error) {
 	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 		return false, false, rerr
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301: service manager directories; hold no secrets
 		return false, false, err
 	}
-	if err := os.WriteFile(path, content, 0o644); err != nil {
+	if err := os.WriteFile(path, content, 0o644); err != nil { //nolint:gosec // G306: unit and plist files hold no secrets
 		return false, false, err
 	}
 	return rerr == nil, rerr == nil, nil
@@ -215,11 +215,9 @@ func installSystemd(unitPath string, content []byte, opts Options) error {
 			return err
 		}
 	}
-	out, err := opts.Output("systemctl", "--user", "show-environment")
-	if err != nil {
-		return nil // the hint is best effort
-	}
-	if !hasEnv(out, "DISPLAY") && !hasEnv(out, "WAYLAND_DISPLAY") {
+	// The hint is best effort: a failed query gives none.
+	if out, err := opts.Output("systemctl", "--user", "show-environment"); err == nil &&
+		!hasEnv(out, "DISPLAY") && !hasEnv(out, "WAYLAND_DISPLAY") {
 		fmt.Fprintf(opts.Hint, "DISPLAY and WAYLAND_DISPLAY are not set in the systemd user environment yet; approval dialogs need them. Most desktops export them at login. Otherwise run (no restart of keyhole needed, each dialog reads them anew):\n  %s\n", ImportEnvironmentCmd)
 	}
 	return nil

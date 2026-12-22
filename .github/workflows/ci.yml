@@ -89,19 +89,25 @@ jobs:
           git diff --exit-code -- vendor go.mod go.sum
           test -z "$(git status --porcelain -- vendor)"
       - name: vet
-        run: go vet ./...
+        run: make vet
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           # Keep in sync with GOLANGCI_LINT_VERSION in the Makefile. Built
           # with the toolchain from go.mod so it can load this module.
           version: v2.16.0
           install-mode: goinstall
-      # The action lints only the host's files. Linting the macOS files here
-      # too reports darwin-only findings without waiting for a macOS runner,
-      # which can take long to get (ADR 0028).
-      - name: lint (macOS files)
+      # The action lints only the host's files without build tags. Linting
+      # the macOS files here too reports darwin-only findings without waiting
+      # for a macOS runner, which can take long to get (ADR 0028). The runs
+      # with tags lint the integration- and manual-tagged files, as in
+      # `make lint`.
+      - name: lint (macOS files, tagged files)
         if: runner.os == 'Linux'
-        run: GOOS=darwin golangci-lint run
+        run: |
+          set -e
+          GOOS=darwin golangci-lint run
+          GOOS=linux golangci-lint run --build-tags integration,manual
+          GOOS=darwin golangci-lint run --build-tags integration,manual
       - name: test
         run: go test -race ./...
       - name: integration test

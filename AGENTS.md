@@ -78,7 +78,8 @@ Update this section whenever a package or directory is added or removed.
 - `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
 - `make test`: `go test -race ./...`.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
-- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync), installed into `bin/` and run twice, with `GOOS=linux` and `GOOS=darwin`, so the other OS's files (`*_linux.go`, `*_darwin.go`, `//go:build linux` or `darwin` lines) are linted on any host. CI's Linux leg also lints the macOS files. Files behind the `integration` and `manual` tags are not linted.
+- `make vet`: `go vet ./...`, then again with `-tags integration,manual`, so the tagged files are vetted too. CI runs it on both OSes.
+- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync), installed into `bin/` and run four times: with `GOOS=linux` and `GOOS=darwin`, so the other OS's files (`*_linux.go`, `*_darwin.go`, `//go:build linux` or `darwin` lines) are linted on any host, each once without build tags and once with `--build-tags integration,manual`, which adds the tagged test files (and drops the few `!integration` ones). CI's Linux leg runs the same four. The linters are set in `.golangci.yml`; `gosec` skips test code and the test helpers. A finding that is not a real problem gets a `//nolint:<linter> // <rule>: <reason>` on its line; `nolintlint` rejects a directive without a linter or a reason.
 - `make vendor`: `go mod tidy && go mod vendor`.
 - `make vulncheck`: govulncheck for the Linux and the macOS build, pinned by `GOVULNCHECK_VERSION` in the Makefile.
 - `make fmt`: gofmt the tree (excluding `vendor/`).
@@ -211,7 +212,7 @@ Documentation-only typo fixes may skip steps 1–6 and the review condition of s
 
 ## Definition of done
 
-- Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet`, gofmt and `make lint` clean.
+- Tests written first and passing (`make test`; `make test-integration` when relevant); `make vet`, gofmt and `make lint` clean.
 - No secrets in code, logs or tests.
 - Docs updated per the rules above.
 - Independently reviewed per the review process, with Critical and Important findings fixed and re-reviewed.

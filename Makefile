@@ -4,7 +4,7 @@ GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 LDFLAGS := -X github.com/keyhole-mcp/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup vendor build test test-integration lint vulncheck fmt hooks-test licenses-test archive-test rerun-test release-snapshot packages-test
+.PHONY: setup vendor build test test-integration vet lint vulncheck fmt hooks-test licenses-test archive-test rerun-test release-snapshot packages-test
 
 setup:
 	git config core.hooksPath .githooks
@@ -21,13 +21,25 @@ test:
 test-integration:
 	go test -race -tags integration ./...
 
+# Vets the default build and the files behind the integration and manual
+# tags, which a plain `go vet ./...` skips.
+vet:
+	go vet ./...
+	go vet -tags integration,manual ./...
+
+
 # Lints the code built for Linux and for macOS, whatever the host: each run
-# sees only the files of its GOOS. Built for the host first, since GOOS=darwin
-# would also apply to building the tool.
+# sees only the files of its GOOS. Each OS is linted twice: without build
+# tags, and with the integration and manual tags, whose files the first run
+# skips (and which leave out the !integration files). Built for the host
+# first, since GOOS=darwin would also apply to building the tool.
+LINT_TEST_TAGS := integration,manual
 lint:
 	GOBIN=$(CURDIR)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	GOOS=linux bin/golangci-lint run
+	GOOS=linux bin/golangci-lint run --build-tags $(LINT_TEST_TAGS)
 	GOOS=darwin bin/golangci-lint run
+	GOOS=darwin bin/golangci-lint run --build-tags $(LINT_TEST_TAGS)
 
 # Checks the code built for Linux and for macOS: govulncheck analyses only
 # the files of the target OS. Built for the host first, since GOOS=darwin

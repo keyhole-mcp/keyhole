@@ -202,7 +202,8 @@ func ServeListener(ctx context.Context, ln net.Listener, h http.Handler) error {
 		case <-stop:
 			return
 		}
-		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		// ctx is already done here; keep its values, not its cancellation.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		if srv.Shutdown(sctx) != nil {
 			_ = srv.Close()

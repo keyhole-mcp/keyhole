@@ -59,7 +59,7 @@ func systemdSessionEnv(find func(string) (string, error)) func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
-		out, err := exec.CommandContext(ctx, systemctl, "--user", "show-environment").Output()
+		out, err := exec.CommandContext(ctx, systemctl, "--user", "show-environment").Output() //nolint:gosec // G204: systemctl from find, which searches root-owned system directories (defaultSysLookup)
 		if err != nil {
 			return nil, err
 		}
@@ -160,7 +160,7 @@ func isKDE(desktops string) bool {
 // runDialog runs a dialog command with env; exit codes in denyCodes mean
 // deny, 0 allow.
 func runDialog(ctx context.Context, env []string, name string, args []string, denyCodes ...int) (bool, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: name comes from pickLinuxDialog's root-owned directories; args are argv, never shell
 	cmd.Env = env
 	err := cmd.Run()
 	if err == nil {
