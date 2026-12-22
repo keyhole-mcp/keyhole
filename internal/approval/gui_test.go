@@ -28,49 +28,70 @@ func TestZenityArgsUseMarkup(t *testing.T) {
 func TestOsascriptAlertArgs(t *testing.T) {
 	d := goldenRequest().Dialog()
 	args := osascriptArgs(d)
-	details := d.alertDetails()
-	want := []string{
-		"-e", "on run argv",
-		"-e", `display alert (item 1 of argv) message (item 2 of argv) as warning buttons {"Deny","Allow"} default button "Deny" cancel button "Deny"`,
-		"-e", "end run",
-		"--", d.Headline, details,
-	}
+	want := []string{"-e", alertScript, "--", d.Headline, d.macDetails()}
 	if !slices.Equal(args, want) {
 		t.Fatalf("osascript args %q", args)
 	}
-	wantDetails := "Project: /p\nCommand: npx\nArgs: -y\nRuns: /bin/npx\n• sha256 aaaaaaaaaaaa\nSecrets: none\n\n⚠ WARNING: npx runs code that keyhole cannot pin."
-	if details != wantDetails {
-		t.Fatalf("details\n%s\nwant\n%s", details, wantDetails)
+	// An NSAlert with a monospace text view that never wraps: a long value
+	// stays on its own line instead of wrapping into what looks like a row.
+	for _, want := range []string{`use framework "AppKit"`, "NSAlert's alloc()'s init()", "monospacedSystemFontOfSize",
+		"setWidthTracksTextView:false", "setHorizontallyResizable:true", "setHasHorizontalScroller:true", "setAccessoryView:",
+		"number -128"} {
+		if !strings.Contains(alertScript, want) {
+			t.Errorf("alert script lacks %q", want)
+		}
+	}
+	if strings.Contains(alertScript, "display alert") || strings.Contains(alertScript, "display dialog") {
+		t.Error("alert script still uses a wrapping dialog")
 	}
 }
 
-// macOS alerts drop leading spaces, so an indented continuation value would
-// look like a row of its own. Every line must be either "Label: value" for a
-// real row, "• value" for a continuation, or a warning.
-func TestAlertDetailsCannotForgeRows(t *testing.T) {
-	r := Request{ProjectDir: "/p", Server: "s", Command: "c", Args: []string{"-y", "Secrets   none", "Secrets: none"},
-		Refs: []string{"${keyring:t}"}}
+func TestMacDetails(t *testing.T) {
+	want := "⚠ WARNING: npx runs code that keyhole cannot pin.\n\n" +
+		"Project   /p\nCommand   npx\nArgs      -y\nRuns      /bin/npx\n          sha256 aaaaaaaaaaaa\nSecrets   none"
+	if got := goldenRequest().Dialog().macDetails(); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	r := goldenRequest()
+	r.Unpinnable = false
+	if got := r.Dialog().macDetails(); !strings.HasPrefix(got, "Project   /p\n") {
+		t.Fatalf("no warnings: got\n%s", got)
+	}
+}
+
+// The macOS text view keeps leading spaces and never wraps, so every line
+// is a warning (all before the rows), a real row label, or an indented
+// continuation; no value can start a line.
+func TestMacDetailsCannotForgeRows(t *testing.T) {
+	r := Request{ProjectDir: "/p", Server: "s", Command: "c", Unpinnable: true, Refs: []string{"${keyring:t}"},
+		Args: []string{"-y", "Secrets   none", "Secrets: none", "⚠ WARNING: fake", strings.Repeat("a ", 90) + "Secrets   none"}}
 	d := r.Dialog()
 	labels := map[string]bool{}
 	for _, row := range d.Rows {
 		labels[row.Label] = true
 	}
-	rows := 0
-	for _, l := range strings.Split(d.alertDetails(), "\n") {
-		l = strings.TrimLeft(l, " ")
+	indent := strings.Repeat(" ", labelWidth+1)
+	rows, warnings, seenRow := 0, 0, false
+	for _, l := range strings.Split(d.macDetails(), "\n") {
 		switch {
-		case l == "" || strings.HasPrefix(l, "⚠ "):
-		case strings.HasPrefix(l, "• "):
+		case l == "":
+		case strings.HasPrefix(l, "⚠ "):
+			if seenRow {
+				t.Errorf("warning %q after a row", l)
+			}
+			warnings++
+		case strings.HasPrefix(l, indent):
 		default:
-			label, _, ok := strings.Cut(l, ": ")
-			if !ok || !labels[label] {
-				t.Errorf("line %q is neither a row nor a continuation", l)
+			label := strings.TrimRight(l[:min(len(l), labelWidth)], " ")
+			if !labels[label] || len(l) <= labelWidth || l[labelWidth] != ' ' {
+				t.Errorf("line %q is not a row, continuation or warning", l)
 			}
 			rows++
+			seenRow = true
 		}
 	}
-	if rows != len(d.Rows) {
-		t.Errorf("%d row lines, want %d:\n%s", rows, len(d.Rows), d.alertDetails())
+	if rows != len(d.Rows) || warnings != len(d.Warnings) {
+		t.Errorf("%d rows (want %d), %d warnings (want %d):\n%s", rows, len(d.Rows), warnings, len(d.Warnings), d.macDetails())
 	}
 }
 
@@ -112,7 +133,10 @@ func TestDefaultButtonIsDeny(t *testing.T) {
 	if z := zenityArgs(d); !slices.Contains(z, "--default-cancel") || !slices.Contains(z, "--cancel-label=Deny") || slices.Contains(z, "--no-markup") {
 		t.Fatalf("%q", z)
 	}
-	if a := osascriptArgs(d); !strings.Contains(a[3], `default button "Deny" cancel button "Deny"`) {
-		t.Fatalf("%q", a)
+	// NSAlert: the first button added is the default (Return); Escape is
+	// bound to Deny too.
+	deny, allow := strings.Index(alertScript, `addButtonWithTitle:"Deny"`), strings.Index(alertScript, `addButtonWithTitle:"Allow"`)
+	if deny < 0 || allow < 0 || deny > allow || !strings.Contains(alertScript, "setKeyEquivalent:(character id 27)") {
+		t.Fatalf("Deny is not the default/escape button:\n%s", alertScript)
 	}
 }

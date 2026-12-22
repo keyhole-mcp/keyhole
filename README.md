@@ -425,7 +425,7 @@ A project setup script simply runs `keyhole apply` (add `--harness codex` for Co
 
 **What needs approval:** every local (stdio) server, whether or not it uses secrets, and every remote server that uses secrets. Expect one dialog per such server after each daemon start.
 
-**The dialog asks** `Allow "<server>" to start?` (or `... with secrets?`) in large bold text, with **Allow** and **Deny** buttons; Deny is the default on zenity and macOS. Under the question it lists the project, profile, full command and arguments, working directory, executable path and SHA-256, and every secret reference by name, with any warnings in bold at the end. It never shows values. On Linux keyhole uses `zenity`, or `kdialog` on KDE when it is installed. It flags launchers and interpreters (`npx`, `uvx`, `node`, `python`, `sh`, `docker`, ...) and variables such as `PATH`, `LD_*` or `NODE_OPTIONS`, because the executable hash cannot pin the code they run.
+**The dialog asks** `Allow "<server>" to start?` (or `... with secrets?`) in large bold text, with **Allow** and **Deny** buttons; Deny is the default on zenity and macOS. Under the question it lists the project, profile, full command and arguments, working directory, executable path and SHA-256, and every secret reference by name, with any warnings (at the top on macOS). It never shows values. On Linux keyhole uses `zenity`, or `kdialog` on KDE when it is installed. It flags launchers and interpreters (`npx`, `uvx`, `node`, `python`, `sh`, `docker`, ...) and variables such as `PATH`, `LD_*` or `NODE_OPTIONS`, because the executable hash cannot pin the code they run.
 
 **When it asks again:**
 
