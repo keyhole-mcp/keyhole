@@ -12,7 +12,7 @@ import (
 // osacompile compiles AppleScript without running it (no GUI).
 func osacompile(t *testing.T, script string) error {
 	t.Helper()
-	out, err := exec.Command("/usr/bin/osacompile", "-o", filepath.Join(t.TempDir(), "a.scpt"), "-e", script).CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "/usr/bin/osacompile", "-o", filepath.Join(t.TempDir(), "a.scpt"), "-e", script).CombinedOutput()
 	if err != nil {
 		t.Logf("osacompile: %s", strings.TrimSpace(string(out)))
 	}
