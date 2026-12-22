@@ -25,9 +25,11 @@ jobs:
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      # Checks out main as it is now, never a ref taken from the triggering
-      # run. Release only when that is the commit CI passed; if main has moved
-      # on, the newer commit's CI run releases both.
+      # Checks out main at github.sha, its tip when CI finished, never a ref
+      # taken from the triggering run. Release only when that is the commit
+      # CI passed; if main had moved on, the newer commit's CI run releases
+      # both. If main moves while this run waits, semantic-release itself
+      # refuses to release from a branch behind its remote.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -40,7 +42,7 @@ jobs:
           if [ "$(git rev-parse HEAD)" = "$TESTED" ]; then
             echo current=true >> "$GITHUB_OUTPUT"
           else
-            echo "main is at $(git rev-parse HEAD), CI passed $TESTED; the newer commit's CI run releases"
+            echo "main was at $(git rev-parse HEAD) when CI passed $TESTED; the newer commit's CI run releases"
             echo current=false >> "$GITHUB_OUTPUT"
           fi
       - if: steps.head.outputs.current == 'true'
