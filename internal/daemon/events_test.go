@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,6 +89,18 @@ func TestDaemonForbiddenOriginListedAndNotified(t *testing.T) {
 
 func TestDaemonBadTokenNamesProject(t *testing.T) {
 	e := newEnv(t)
+	// The daemon stores the project with symlinks resolved, as on macOS,
+	// where the temp dir under /var is a symlink to /private/var.
+	real := e.project
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	e.project = link
+	want, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.start()
 	st := e.apply(secretSpec(e)).Servers["srv"]
 	if code := post(t, st.URL, map[string]string{"Authorization": "Bearer not-the-token"}); code != 401 {
@@ -98,10 +111,10 @@ func TestDaemonBadTokenNamesProject(t *testing.T) {
 		t.Fatalf("events %+v", s.Events)
 	}
 	ev := s.Events[0]
-	if ev.Kind != events.DataplaneBadToken || ev.Project != e.project || ev.Server != "srv" {
+	if ev.Kind != events.DataplaneBadToken || ev.Project != want || ev.Server != "srv" {
 		t.Fatalf("event %+v", ev)
 	}
-	if !strings.Contains(ev.Body, filepath.Base(e.project)) {
+	if !strings.Contains(ev.Body, filepath.Base(want)) {
 		t.Errorf("body %q lacks the project name", ev.Body)
 	}
 	for _, f := range []string{ev.Summary, ev.Body, ev.Project, ev.Profile, ev.Server} {

@@ -458,7 +458,7 @@ The daemon shows a desktop notification when something looks like an attack on k
 | Blocked redirect from &lt;server&gt; | A remote server redirected to another site; keyhole did not follow, so its headers were not sent. If the server moved, update its URL. |
 | &lt;server&gt; still trying to start | You denied the server `max_denials` times and something still starts it, usually your agent reconnecting. Remove it from `keyhole.json` if you don't want it. |
 
-Each is shown at most once every 10 minutes for the same server (the last one once until the daemon restarts). `keyhole status` lists them all, with counts, until you run `keyhole status --ack`; the list is kept in memory only. Without a desktop session, or with `[notifications] desktop = false`, they appear only there and in the daemon log. On Linux the daemon uses the freedesktop notification service on its session bus; on macOS, `osascript`, so the notifications come from Script Editor, which you may have to allow once.
+Each kind is shown at most once every 10 minutes for the same project and server, or for the same user (the last one once until the daemon restarts). `keyhole status` lists them all, with counts, until you run `keyhole status --ack`; the list is kept in memory only. Without a desktop session, or with `[notifications] desktop = false`, they appear only there and in the daemon log. On Linux the daemon uses the freedesktop notification service on its session bus; on macOS, `osascript`, so the notifications come from Script Editor, which you may have to allow once.
 
 ## Troubleshooting
 
