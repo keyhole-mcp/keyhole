@@ -18,7 +18,7 @@ func TestKdialogArgsUseQt(t *testing.T) {
 func TestZenityArgsUseMarkup(t *testing.T) {
 	d := goldenRequest().Dialog()
 	z := zenityArgs(d)
-	want := []string{"--question", "--title=keyhole", "--icon=dialog-warning", "--no-wrap", "--default-cancel",
+	want := []string{"--question", "--title=keyhole", "--icon-name=dialog-warning", "--no-wrap", "--default-cancel",
 		"--ok-label=Allow", "--cancel-label=Deny", "--text=" + d.Pango()}
 	if !slices.Equal(z, want) {
 		t.Fatalf("zenity args %q", z)

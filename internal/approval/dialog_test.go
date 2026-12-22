@@ -150,3 +150,15 @@ func TestPangoEscape(t *testing.T) {
 		t.Errorf("pangoEscape = %q", got)
 	}
 }
+
+// Qt rich text collapses whitespace; leading, trailing and repeated spaces
+// must stay visible so "--root " cannot pass for "--root".
+func TestQtKeepsSignificantSpaces(t *testing.T) {
+	r := Request{ProjectDir: "/p", Server: "s", Command: "c", Args: []string{"--root ", " x", "a  b", "c d"}}
+	q := r.Dialog().Qt()
+	for _, want := range []string{"--root&nbsp;<br>", "&nbsp;x<br>", "a &nbsp;b<br>", "c d</tt>"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("missing %q in\n%s", want, q)
+		}
+	}
+}

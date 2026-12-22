@@ -7,9 +7,10 @@ import "strings"
 type GUI struct{}
 
 // zenityArgs shows d as Pango markup (escaped by Dialog.Pango) with Deny
-// focused by default; the text is one argv element.
+// focused by default; the text is one argv element. --icon-name works on
+// zenity 3 and 4 (--icon exists only from 4.0).
 func zenityArgs(d Dialog) []string {
-	return []string{"--question", "--title=keyhole", "--icon=dialog-warning", "--no-wrap", "--default-cancel",
+	return []string{"--question", "--title=keyhole", "--icon-name=dialog-warning", "--no-wrap", "--default-cancel",
 		"--ok-label=Allow", "--cancel-label=Deny", "--text=" + d.Pango()}
 }
 

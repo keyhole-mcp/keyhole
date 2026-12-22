@@ -208,7 +208,7 @@ func (d Dialog) Qt() string {
 	for _, r := range d.Rows {
 		vs := make([]string, len(r.Values))
 		for i, v := range r.Values {
-			vs[i] = html.EscapeString(v)
+			vs[i] = qtSpaces(html.EscapeString(v))
 		}
 		s.WriteString(`<tr><td style="padding-right:12px"><b>` + html.EscapeString(r.Label) + `</b></td><td><tt>` +
 			strings.Join(vs, "<br>") + "</tt></td></tr>")
@@ -218,6 +218,24 @@ func (d Dialog) Qt() string {
 		s.WriteString("<p><b>⚠ " + html.EscapeString(w) + "</b></p>")
 	}
 	return s.String() + "</qt>"
+}
+
+// qtSpaces keeps leading, trailing and repeated spaces visible in Qt rich
+// text, which collapses whitespace, by turning them into &nbsp;. Single
+// spaces between words stay breakable.
+func qtSpaces(s string) string {
+	if !strings.Contains(s, " ") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' && (i == 0 || i == len(s)-1 || s[i-1] == ' ') {
+			b.WriteString("&nbsp;")
+		} else {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 func quote(s string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"` }
