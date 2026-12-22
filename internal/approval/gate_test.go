@@ -220,14 +220,14 @@ func TestNoRefsHTTPNoPrompt(t *testing.T) {
 
 func TestDialogNoRefs(t *testing.T) {
 	txt := mustReq(t, spec.Server{Command: writeExe(t, "a"), Args: []string{"--y"}}).DialogText()
-	if !strings.Contains(txt, "no secret references") || strings.Contains(txt, "secrets:") {
+	if !strings.Contains(txt, "\nSecrets   none") {
 		t.Fatalf("dialog: %s", txt)
 	}
-	if !strings.Contains(txt, "command:") || !strings.Contains(txt, "executable:") {
+	if !strings.Contains(txt, "\nCommand   ") || !strings.Contains(txt, "\nRuns      ") {
 		t.Fatalf("dialog: %s", txt)
 	}
-	if !strings.Contains(txt, "to run server") || strings.Contains(txt, "with secrets?") {
-		t.Fatalf("title: %s", txt)
+	if first := strings.SplitN(txt, "\n", 2)[0]; first != `Allow "srv" to start?` {
+		t.Fatalf("headline: %q", first)
 	}
 }
 
@@ -315,12 +315,13 @@ func TestDialogText(t *testing.T) {
 	}
 	txt := r.DialogText()
 	first := strings.SplitN(txt, "\n", 2)[0]
-	if first != `keyhole: allow project "/home/u/proj" to run server "srv" with secrets?` {
+	if first != `Allow "srv" to start with secrets?` {
 		t.Fatalf("first line %q", first)
 	}
-	for _, want := range []string{"npx", "-y", "pkg", "/usr/bin/npx", "abababababab", "${keyring:tok}", "${op://v/i/f}", "WARNING: npx runs code that keyhole cannot pin.",
-		"profile: p", "MODE=fast", "TOKEN ← ${keyring:tok}", "header Authorization ← Bearer ${keyring:h}",
-		"envFrom ← op-env:dev-tools", "WARNING: env PATH can change what code runs"} {
+	for _, want := range []string{"\nProject   /home/u/proj", "\nProfile   p", "\nCommand   npx", "\nArgs      -y\n          pkg",
+		"\nCwd       /home/u/proj", "\nRuns      /usr/bin/npx\n          sha256 abababababab", "\nSecrets   ${keyring:tok}\n          ${op://v/i/f}",
+		"MODE=fast", "TOKEN ← ${keyring:tok}", "\nHeaders   Authorization ← Bearer ${keyring:h}",
+		"\nenvFrom   ← op-env:dev-tools", "\n⚠ WARNING: npx runs code that keyhole cannot pin.", "\n⚠ WARNING: env PATH can change what code runs"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in\n%s", want, txt)
 		}
@@ -339,7 +340,7 @@ func TestDialogText(t *testing.T) {
 		t.Error("unexpected warning")
 	}
 	h := Request{ProjectDir: "/p", Server: "s", URL: "https://h/mcp?k=${keyring:k}", Refs: []string{"${keyring:k}"}}
-	if ht := h.DialogText(); !strings.Contains(ht, "url: https://h/mcp?k=${keyring:k}") {
+	if ht := h.DialogText(); !strings.Contains(ht, "\nURL       https://h/mcp?k=${keyring:k}") {
 		t.Errorf("url missing:\n%s", ht)
 	}
 }
@@ -546,7 +547,7 @@ func TestSymlinkResolvedAndFIFORejected(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	r.Refs = []string{"${keyring:t}"}
-	if !strings.Contains(r.DialogText(), "executable: "+link+" -> "+target) {
+	if !strings.Contains(r.DialogText(), "\nRuns      "+link+"\n          → "+target+"\n") {
 		t.Fatalf("%s", r.DialogText())
 	}
 	fifo := filepath.Join(dir, "fifo")

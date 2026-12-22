@@ -1,0 +1,171 @@
+package approval
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Row is one labelled line group of the approval dialog. Label is fixed
+// text; every value is already cleaned (see clean) and is one display line.
+type Row struct {
+	Label  string
+	Values []string
+}
+
+// Dialog is the approval prompt as a headline, label/value rows and
+// warnings. Request.Dialog cleans every dynamic part once; renderers
+// (Plain, Pango, Qt) only escape for their output format. Warnings always
+// come after the rows.
+type Dialog struct {
+	Headline string
+	Rows     []Row
+	Warnings []string
+}
+
+// builder accumulates a Dialog and counts hidden content.
+type builder struct {
+	d      Dialog
+	more   int // list items left out
+	longer int // values truncated
+}
+
+func (b *builder) clean(s string) string {
+	out, cut := clean(s)
+	if cut {
+		b.longer++
+	}
+	return out
+}
+
+// row adds a row unless it has no non-empty value.
+func (b *builder) row(label string, values ...string) {
+	for _, v := range values {
+		if v != "" {
+			b.d.Rows = append(b.d.Rows, Row{Label: label, Values: values})
+			return
+		}
+	}
+}
+
+// list cleans items, keeping at most maxListLines and a "… (+N more)" line.
+func (b *builder) list(items []string) []string {
+	var out []string
+	for i, it := range items {
+		if i == maxListLines {
+			b.more += len(items) - maxListLines
+			out = append(out, fmt.Sprintf("… (+%d more)", len(items)-maxListLines))
+			break
+		}
+		out = append(out, b.clean(it))
+	}
+	return out
+}
+
+func bindingItems(bs []Binding) []string {
+	items := make([]string, len(bs))
+	for i, b := range bs {
+		if b.Secret {
+			items[i] = b.Name + " ← " + b.Display
+		} else {
+			items[i] = b.Name + "=" + b.Display
+		}
+	}
+	return items
+}
+
+// Dialog builds the prompt shown to the user. All dynamic parts are reduced
+// to printable characters and truncated so they cannot spoof or hide the
+// warnings.
+func (r Request) Dialog() Dialog {
+	var b builder
+	with := ""
+	if len(r.Refs) > 0 {
+		with = " with secrets"
+	}
+	b.d.Headline = "Allow " + quote(b.clean(r.Server)) + " to start" + with + "?"
+	b.row("Project", b.clean(r.ProjectDir))
+	b.row("Profile", b.clean(r.Profile))
+	if r.URL != "" {
+		b.row("URL", b.clean(r.URL))
+	}
+	if r.Command != "" {
+		b.row("Command", b.clean(r.Command))
+		b.row("Args", b.list(r.Args)...)
+		b.row("Cwd", b.clean(r.Cwd))
+		sum := r.ExecSHA256
+		if len(sum) > 12 {
+			sum = sum[:12]
+		}
+		runs := []string{b.clean(r.Executable)}
+		if r.ExecLink != "" {
+			runs = []string{b.clean(r.ExecLink), "→ " + runs[0]}
+		}
+		b.row("Runs", append(runs, "sha256 "+b.clean(sum))...)
+	}
+	b.row("Env", b.list(bindingItems(r.Env))...)
+	b.row("Headers", b.list(bindingItems(r.Headers))...)
+	from := make([]string, len(r.EnvFrom))
+	for i, e := range r.EnvFrom {
+		from[i] = "← " + e
+	}
+	b.row("envFrom", b.list(from)...)
+	if len(r.Refs) == 0 {
+		b.row("Secrets", "none")
+	} else {
+		b.row("Secrets", b.list(r.Refs)...)
+	}
+
+	warn := func(s string) { b.d.Warnings = append(b.d.Warnings, s) }
+	danger := 0
+	for _, e := range r.Env {
+		if !dangerousEnv(e.Name) {
+			continue
+		}
+		if danger++; danger <= maxEnvWarnings {
+			warn("WARNING: env " + b.clean(e.Name) + " can change what code runs")
+		}
+	}
+	if danger > maxEnvWarnings {
+		warn(fmt.Sprintf("WARNING: %d more env vars can change what code runs", danger-maxEnvWarnings))
+	}
+	if r.Unpinnable {
+		warn("WARNING: " + b.clean(r.Command) + " runs code that keyhole cannot pin.")
+	}
+	if b.more > 0 || b.longer > 0 {
+		warn(fmt.Sprintf("WARNING: some arguments or values are hidden (%d more / long values)", b.more))
+	}
+	return b.d
+}
+
+// DialogText is the dialog as plain text (Dialog().Plain()).
+func (r Request) DialogText() string { return r.Dialog().Plain() }
+
+// labelWidth aligns the values of Plain and Pango.
+const labelWidth = 9
+
+// Plain renders the dialog as plain text: the headline, a blank line, the
+// rows with aligned values, a blank line and the warnings, each prefixed
+// with "⚠ ".
+func (d Dialog) Plain() string {
+	var s strings.Builder
+	s.WriteString(d.Headline + "\n")
+	indent := strings.Repeat(" ", labelWidth+1)
+	for _, r := range d.Rows {
+		for i, v := range r.Values {
+			if i == 0 {
+				fmt.Fprintf(&s, "\n%-*s %s", labelWidth, r.Label, v)
+			} else {
+				s.WriteString("\n" + indent + v)
+			}
+		}
+	}
+	if len(d.Warnings) > 0 {
+		s.WriteString("\n")
+	}
+	for _, w := range d.Warnings {
+		s.WriteString("\n⚠ " + w)
+	}
+	return s.String()
+}
+
+func quote(s string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"` }
