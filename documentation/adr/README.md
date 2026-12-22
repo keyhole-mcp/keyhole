@@ -28,6 +28,7 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0022](0022-built-in-status-tool.md) | Built-in status tool | Accepted |
 | [0023](0023-linux-packages-with-nfpm.md) | Linux .deb and .rpm packages built with nfpm | Accepted, amended by [0024](0024-public-repository-supply-chain.md) |
 | [0024](0024-public-repository-supply-chain.md) | Public repository: Apache-2.0, shipped third-party licenses, automated supply-chain checks | Accepted |
-| [0025](0025-full-ci-matrix-on-every-pull-request.md) | Full CI matrix on every pull request, one required check | Accepted |
+| [0025](0025-full-ci-matrix-on-every-pull-request.md) | Full CI matrix on every pull request, one required check | Accepted, amended by [0028](0028-one-macos-job-and-runner-reruns.md) |
 | [0026](0026-desktop-notifications-for-security-events.md) | Desktop notifications for security events | Accepted |
 | [0027](0027-approval-dialog-markup.md) | Approval dialog rendered with escaped markup | Accepted |
+| [0028](0028-one-macos-job-and-runner-reruns.md) | One macOS job per CI run, automatic re-runs when no runner is free | Accepted |

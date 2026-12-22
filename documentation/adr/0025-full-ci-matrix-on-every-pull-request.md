@@ -1,6 +1,6 @@
 # 0025. Full CI matrix on every pull request, one required check
 
-Status: Accepted
+Status: Accepted, amended by 0028
 
 ## Context
 

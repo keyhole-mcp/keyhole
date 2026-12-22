@@ -1,0 +1,60 @@
+name: Re-run jobs without a runner
+# GitHub sometimes cancels a job because no hosted runner picked it up
+# ("not acquired by Runner"), mostly macOS (ADR 0028). When a CI or Release
+# run ends with such a job, re-run its failed and cancelled jobs, up to
+# three times. Runs cancelled for any other reason are left alone.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Read the run's jobs and re-run them.
+      actions: write
+      # The jobs' annotations, which say why a job was cancelled.
+      checks: read
+      # Check out main for scripts/no-runner-jobs.sh.
+      contents: read
+    steps:
+      # The default branch, never a ref from the triggering run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Re-run jobs cancelled for lack of a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          jobs=$(sh scripts/no-runner-jobs.sh "$RUN" "$ATTEMPT")
+          if [ -z "$jobs" ]; then
+            echo "no job was cancelled for lack of a runner"
+            exit 0
+          fi
+          printf 'cancelled for lack of a runner:\n%s\n' "$jobs"
+          # A pull request's CI runs share a concurrency group that cancels
+          # older runs, so re-running a run for an older commit would cancel
+          # the run for the newer one.
+          if [ "$EVENT" = pull_request ]; then
+            head=$(gh api "repos/$GH_REPO/branches/$BRANCH" --jq .commit.sha 2>/dev/null) || head=
+            if [ "$head" != "$SHA" ]; then
+              echo "the branch has moved on from $SHA; not re-running"
+              exit 0
+            fi
+          fi
+          gh run rerun "$RUN" --failed
+          echo "re-ran the failed jobs of run $RUN (attempt $ATTEMPT)"
