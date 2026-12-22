@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -369,14 +370,21 @@ func grepTree(t *testing.T, dir, needle string, skip ...string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		// An unreadable file or directory fails the walk: skipping it would
-		// leave it unchecked.
+		// leave it unchecked. One that vanished meanwhile (the daemon still
+		// runs and saves through a temp file) has nothing left to check.
 		if err != nil {
+			if p != dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if !d.Type().IsRegular() || slices.Contains(skip, p) {
 			return nil
 		}
 		b, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
