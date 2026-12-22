@@ -36,6 +36,7 @@ func TestOsascriptAlertArgs(t *testing.T) {
 	// stays on its own line instead of wrapping into what looks like a row.
 	for _, want := range []string{`use framework "AppKit"`, "NSAlert's alloc()'s init()", "monospacedSystemFontOfSize",
 		"setWidthTracksTextView:false", "setHorizontallyResizable:true", "setHasHorizontalScroller:true", "setAccessoryView:",
+		"setBaseWritingDirection:(current application's NSWritingDirectionLeftToRight)", "setAlignment:(current application's NSTextAlignmentLeft)",
 		"number -128"} {
 		if !strings.Contains(alertScript, want) {
 			t.Errorf("alert script lacks %q", want)
@@ -47,14 +48,15 @@ func TestOsascriptAlertArgs(t *testing.T) {
 }
 
 func TestMacDetails(t *testing.T) {
-	want := "⚠ WARNING: npx runs code that keyhole cannot pin.\n\n" +
-		"Project   /p\nCommand   npx\nArgs      -y\nRuns      /bin/npx\n          sha256 aaaaaaaaaaaa\nSecrets   none"
+	want := lrm + "⚠ WARNING: npx runs code that keyhole cannot pin.\n" + lrm + "\n" +
+		lrm + "Project   /p\n" + lrm + "Command   npx\n" + lrm + "Args      -y\n" + lrm + "Runs      /bin/npx\n" +
+		lrm + "          sha256 aaaaaaaaaaaa\n" + lrm + "Secrets   none"
 	if got := goldenRequest().Dialog().macDetails(); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 	r := goldenRequest()
 	r.Unpinnable = false
-	if got := r.Dialog().macDetails(); !strings.HasPrefix(got, "Project   /p\n") {
+	if got := r.Dialog().macDetails(); !strings.HasPrefix(got, lrm+"Project   /p\n") {
 		t.Fatalf("no warnings: got\n%s", got)
 	}
 }
@@ -64,7 +66,8 @@ func TestMacDetails(t *testing.T) {
 // continuation; no value can start a line.
 func TestMacDetailsCannotForgeRows(t *testing.T) {
 	r := Request{ProjectDir: "/p", Server: "s", Command: "c", Unpinnable: true, Refs: []string{"${keyring:t}"},
-		Args: []string{"-y", "Secrets   none", "Secrets: none", "⚠ WARNING: fake", strings.Repeat("a ", 90) + "Secrets   none"}}
+		Args: []string{"-y", "Secrets   none", "Secrets: none", "⚠ WARNING: fake", strings.Repeat("a ", 90) + "Secrets   none", "", "", "א=1"},
+		Env:  []Binding{{"E", "", false}}, EnvFrom: []string{""}}
 	d := r.Dialog()
 	labels := map[string]bool{}
 	for _, row := range d.Rows {
@@ -73,6 +76,12 @@ func TestMacDetailsCannotForgeRows(t *testing.T) {
 	indent := strings.Repeat(" ", labelWidth+1)
 	rows, warnings, seenRow := 0, 0, false
 	for _, l := range strings.Split(d.macDetails(), "\n") {
+		// A left-to-right mark starts every line, so a line that begins
+		// with a right-to-left value is still laid out from the left.
+		if !strings.HasPrefix(l, lrm) {
+			t.Errorf("line %q lacks a leading LRM", l)
+		}
+		l = strings.TrimPrefix(l, lrm)
 		switch {
 		case l == "":
 		case strings.HasPrefix(l, "⚠ "):
@@ -133,10 +142,10 @@ func TestDefaultButtonIsDeny(t *testing.T) {
 	if z := zenityArgs(d); !slices.Contains(z, "--default-cancel") || !slices.Contains(z, "--cancel-label=Deny") || slices.Contains(z, "--no-markup") {
 		t.Fatalf("%q", z)
 	}
-	// NSAlert: the first button added is the default (Return); Escape is
-	// bound to Deny too.
+	// NSAlert: the first button added is the default and answers Return;
+	// no key equivalent may be changed, or Return would answer nothing.
 	deny, allow := strings.Index(alertScript, `addButtonWithTitle:"Deny"`), strings.Index(alertScript, `addButtonWithTitle:"Allow"`)
-	if deny < 0 || allow < 0 || deny > allow || !strings.Contains(alertScript, "setKeyEquivalent:(character id 27)") {
+	if deny < 0 || allow < 0 || deny > allow || strings.Contains(alertScript, "setKeyEquivalent") {
 		t.Fatalf("Deny is not the default/escape button:\n%s", alertScript)
 	}
 }
