@@ -5,10 +5,8 @@ on:
     types: [completed]
     branches: [main]
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+# Each job asks for the write permissions it needs.
+permissions: {}
 
 concurrency:
   group: release
@@ -20,22 +18,45 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: write
+      # The GitHub plugin's release comments.
+      issues: write
+      pull-requests: write
     runs-on: ubuntu-latest
     steps:
+      # Checks out main as it is now, never a ref taken from the triggering
+      # run. Release only when that is the commit CI passed; if main has moved
+      # on, the newer commit's CI run releases both.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ github.event.workflow_run.head_sha }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - id: head
+        name: Check main is the commit CI passed
+        env:
+          TESTED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          if [ "$(git rev-parse HEAD)" = "$TESTED" ]; then
+            echo current=true >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $(git rev-parse HEAD), CI passed $TESTED; the newer commit's CI run releases"
+            echo current=false >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.head.outputs.current == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: release/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: steps.head.outputs.current == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: release/.nvmrc
-      - name: install release tooling
+      - if: steps.head.outputs.current == 'true'
+        name: install release tooling
         working-directory: release
         run: pnpm install --frozen-lockfile
       - id: semrel
+        if: steps.head.outputs.current == 'true'
         name: semantic-release
         working-directory: release
         run: pnpm exec semantic-release
