@@ -79,16 +79,20 @@ jobs:
       # Build provenance attestations (actions/attest).
       id-token: write
       attestations: write
+    # One job per runner. The macOS job builds both darwin targets on the
+    # arm64 runner, amd64 as a CGO cross-build, so a release needs one macOS
+    # runner (ADR 0028).
     strategy:
       matrix:
         include:
-          - {runner: ubuntu-latest, os: linux, arch: amd64}
-          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64}
-          - {runner: macos-latest, os: darwin, arch: arm64}
-          - {runner: macos-latest, os: darwin, arch: amd64}
+          - {runner: ubuntu-latest, os: linux, arches: amd64}
+          - {runner: ubuntu-24.04-arm, os: linux, arches: arm64}
+          - {runner: macos-latest, os: darwin, arches: arm64 amd64}
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.release.outputs.version }}
+      OS: ${{ matrix.os }}
+      ARCHES: ${{ matrix.arches }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,24 +105,37 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: |
-          if [ "${{ matrix.os }}-${{ matrix.arch }}" = darwin-amd64 ]; then
-            export CC="clang -arch x86_64"
-            export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
-          fi
-          sh scripts/build-release.sh "$VERSION" "${{ matrix.os }}" "${{ matrix.arch }}"
+          set -eu
+          for arch in $ARCHES; do
+            if [ "$OS-$arch" = darwin-amd64 ]; then
+              CC="clang -arch x86_64" CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" \
+                sh scripts/build-release.sh "$VERSION" "$OS" "$arch"
+            else
+              sh scripts/build-release.sh "$VERSION" "$OS" "$arch"
+            fi
+          done
+      - name: Check the archives
+        run: |
+          set -eu
+          for arch in $ARCHES; do sh scripts/check-archive.sh "$VERSION" "$OS" "$arch"; done
       - name: Check the packages
         if: matrix.os == 'linux'
-        run: sh scripts/check-packages.sh "$VERSION" "${{ matrix.arch }}"
+        run: |
+          set -eu
+          for arch in $ARCHES; do sh scripts/check-packages.sh "$VERSION" "$arch"; done
       # Signed SLSA build provenance for each asset, stored with GitHub's
       # attestations API; `gh attestation verify` checks it (README).
       - name: List assets
         id: assets
         run: |
           set -eu
-          name="keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}"
           exts=tar.gz
-          if [ "${{ matrix.os }}" = linux ]; then exts="tar.gz deb rpm"; fi
-          { echo 'files<<EOF'; for e in $exts; do echo "$name.$e"; done; echo EOF; } >> "$GITHUB_OUTPUT"
+          if [ "$OS" = linux ]; then exts="tar.gz deb rpm"; fi
+          {
+            echo 'files<<EOF'
+            for arch in $ARCHES; do for e in $exts; do echo "keyhole_${VERSION}_${OS}_${arch}.$e"; done; done
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -127,13 +144,11 @@ jobs:
       - name: Upload to draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          FILES: ${{ steps.assets.outputs.files }}
         run: |
           set -eu
-          name="keyhole_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}"
-          exts=tar.gz
-          if [ "${{ matrix.os }}" = linux ]; then exts="tar.gz deb rpm"; fi
           set --
-          for e in $exts; do set -- "$@" "$name.$e" "$name.$e.sha256"; done
+          for f in $FILES; do set -- "$@" "$f" "$f.sha256"; done
           gh release upload "v$VERSION" "$@" --clobber
 
   publish:
