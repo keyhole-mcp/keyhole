@@ -78,7 +78,7 @@ Update this section whenever a package or directory is added or removed.
 - `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
 - `make test`: `go test -race ./...`.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
-- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync).
+- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync), installed into `bin/` and run twice, with `GOOS=linux` and `GOOS=darwin`, so the other OS's files (`*_linux.go`, `*_darwin.go`, `//go:build linux` or `darwin` lines) are linted on any host. CI's Linux leg also lints the macOS files. Files behind the `integration` and `manual` tags are not linted.
 - `make vendor`: `go mod tidy && go mod vendor`.
 - `make vulncheck`: govulncheck for the Linux and the macOS build, pinned by `GOVULNCHECK_VERSION` in the Makefile.
 - `make fmt`: gofmt the tree (excluding `vendor/`).

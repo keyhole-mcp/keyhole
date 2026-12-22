@@ -21,8 +21,13 @@ test:
 test-integration:
 	go test -race -tags integration ./...
 
+# Lints the code built for Linux and for macOS, whatever the host: each run
+# sees only the files of its GOOS. Built for the host first, since GOOS=darwin
+# would also apply to building the tool.
 lint:
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
+	GOBIN=$(CURDIR)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	GOOS=linux bin/golangci-lint run
+	GOOS=darwin bin/golangci-lint run
 
 # Checks the code built for Linux and for macOS: govulncheck analyses only
 # the files of the target OS. Built for the host first, since GOOS=darwin
