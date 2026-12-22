@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"text/tabwriter"
 
@@ -13,7 +14,7 @@ import (
 
 func newStatusCmd() *cobra.Command {
 	var (
-		flush, asJSON bool
+		flush, asJSON, ack bool
 	)
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -34,14 +35,23 @@ func newStatusCmd() *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd, st)
+				if err := printJSON(cmd, st); err != nil {
+					return err
+				}
+			} else {
+				printStatus(cmd, st, ack)
 			}
-			printStatus(cmd, st)
+			// Acknowledge only what was printed: an event that arrived
+			// since has a higher ID and stays listed.
+			if ack && len(st.Events) > 0 {
+				return c.AckEvents(st.Events[len(st.Events)-1].ID)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&flush, "flush-secrets", false, "drop cached secrets first")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print raw JSON")
+	cmd.Flags().BoolVar(&ack, "ack", false, "acknowledge the security events shown")
 	return cmd
 }
 
@@ -51,8 +61,9 @@ func printJSON(cmd *cobra.Command, v any) error {
 	return enc.Encode(v)
 }
 
-func printStatus(cmd *cobra.Command, st control.StatusResponse) {
+func printStatus(cmd *cobra.Command, st control.StatusResponse, ack bool) {
 	w := cmd.OutOrStdout()
+	printEvents(w, st, ack)
 	fmt.Fprintf(w, "providers: %s\n", strings.Join(st.Providers, ", "))
 	fmt.Fprintf(w, "profiles: %d\n", len(st.Profiles))
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
@@ -70,4 +81,33 @@ func printStatus(cmd *cobra.Command, st control.StatusResponse) {
 	}
 	_ = tw.Flush()
 	fmt.Fprintf(w, "pending approvals: %d\n", len(st.Pending))
+}
+
+// printEvents prints the unacknowledged security events, newest last,
+// before everything else so they are noticed.
+func printEvents(w io.Writer, st control.StatusResponse, ack bool) {
+	if len(st.Events) == 0 && st.EventsDropped == 0 {
+		return
+	}
+	fmt.Fprintf(w, "security events: %d\n", len(st.Events))
+	for _, e := range st.Events {
+		line := "  " + e.Last.Local().Format("2006-01-02 15:04") + "  " + e.Summary
+		if e.Count > 1 {
+			line += fmt.Sprintf(" (×%d)", e.Count)
+		}
+		switch {
+		case e.Project != "" && e.Server != "":
+			line += "  " + e.Project + " / " + e.Server
+		case e.Server != "":
+			line += "  " + e.Server
+		}
+		fmt.Fprintln(w, line)
+		fmt.Fprintln(w, "    "+e.Body)
+	}
+	if st.EventsDropped > 0 {
+		fmt.Fprintf(w, "  (%d older events dropped)\n", st.EventsDropped)
+	}
+	if !ack {
+		fmt.Fprintln(w, "  run keyhole status --ack to clear")
+	}
 }

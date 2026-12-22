@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/keyhole-mcp/keyhole/internal/approval"
 	"github.com/keyhole-mcp/keyhole/internal/control"
+	"github.com/keyhole-mcp/keyhole/internal/events"
 	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
 
@@ -66,6 +68,7 @@ func (f *fakeSvc) SetManaged(id string, names []string) error {
 	return f.rec("managed " + id)
 }
 func (f *fakeSvc) Prune() ([]string, error) { return []string{"gone-1"}, f.rec("prune") }
+func (f *fakeSvc) AckEvents(upTo uint64)    { _ = f.rec("ack " + strconv.FormatUint(upTo, 10)) }
 
 func sockPath(t *testing.T) string {
 	t.Helper()
@@ -357,5 +360,53 @@ func TestBadBodies(t *testing.T) {
 	}
 	if code, _ := rawDo(t, p, "PUT", "/v1/profiles/p-1/managed", `not json`); code != 400 {
 		t.Errorf("bad json: %d", code)
+	}
+}
+
+func TestPeerOtherUserReports(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		got []events.Source
+	)
+	report := func(k events.Kind, s events.Source) {
+		if k != events.ControlOtherUser {
+			t.Errorf("kind %s", k)
+		}
+		mu.Lock()
+		got = append(got, s)
+		mu.Unlock()
+	}
+	p := sockPath(t)
+	ln, err := control.ListenForUIDReport(p, os.Getuid()+1, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = control.ServeListener(ctx, ln, control.NewHandler(&fakeSvc{})) }()
+	if _, err := control.NewClient(p).List(); err == nil {
+		t.Fatal("connection from a foreign uid was served")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) == 0 || got[0].Detail != strconv.Itoa(os.Getuid()) {
+		t.Fatalf("reported %+v, want Detail = our uid", got)
+	}
+}
+
+func TestEventsAckRoundTrip(t *testing.T) {
+	svc := &fakeSvc{}
+	p, c := serve(t, svc)
+	if err := c.AckEvents(7); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	calls := append([]string(nil), svc.calls...)
+	svc.mu.Unlock()
+	if len(calls) != 1 || calls[0] != "ack 7" {
+		t.Fatalf("calls %v", calls)
+	}
+	if code, _ := rawDo(t, p, "POST", "/v1/events/ack", `not json`); code != 400 {
+		t.Fatalf("malformed ack: %d", code)
 	}
 }

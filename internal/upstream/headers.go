@@ -17,7 +17,9 @@ var errCrossOriginRedirect = errors.New("redirect to another origin refused")
 // newHTTPClient returns the client for an HTTP backend at rawURL. It injects
 // headers only into requests to the configured origin and refuses redirects
 // that leave that origin (scheme, host and port must match).
-func newHTTPClient(rawURL string, headers map[string]secrets.Value) (*http.Client, error) {
+//
+// onRefused, if not nil, is called each time a redirect is refused.
+func newHTTPClient(rawURL string, headers map[string]secrets.Value, onRefused func()) (*http.Client, error) {
 	rt, err := newHeaderTransport(http.DefaultTransport, rawURL, headers)
 	if err != nil {
 		return nil, err
@@ -29,6 +31,9 @@ func newHTTPClient(rawURL string, headers map[string]secrets.Value) (*http.Clien
 				return errors.New("stopped after 10 redirects")
 			}
 			if originOf(req.URL) != rt.origin {
+				if onRefused != nil {
+					onRefused()
+				}
 				return errCrossOriginRedirect
 			}
 			return nil

@@ -176,6 +176,10 @@ func newRig(t *testing.T) *rig {
 	l := newLayout(t, root)
 	config := fmt.Sprintf(`listen = "127.0.0.1:%d"
 
+# Never the real desktop: on macOS osascript would post to it.
+[notifications]
+desktop = false
+
 [testing]
 fake_approver = "allow"
 

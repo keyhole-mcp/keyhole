@@ -56,6 +56,7 @@ func (e *cliEnv) startDaemon(answer bool) {
 		e.t.Fatal(err)
 	}
 	cfg.Listen = "127.0.0.1:0"
+	cfg.Notifications.Desktop = false // tests never notify the real desktop
 	prov := &secrets.Fake{SchemeName: "keyring", Values: map[string]string{"tok": secretValue}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -446,7 +447,8 @@ func TestRemoveMissingHarnessFileWarns(t *testing.T) {
 func TestDaemonCommandExitsCleanlyOnCancel(t *testing.T) {
 	e := newCLIEnv(t)
 	cfgPath := filepath.Join(e.dirs.Config, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("listen = \"127.0.0.1:0\"\n"), 0o600); err != nil {
+	// desktop = false: tests never notify the real desktop.
+	if err := os.WriteFile(cfgPath, []byte("listen = \"127.0.0.1:0\"\n[notifications]\ndesktop = false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

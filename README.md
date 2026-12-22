@@ -218,6 +218,9 @@ elicitation = "10m"             # parked elicitation requests expire
 [approval]
 headless = "deny"               # "deny" or "cli"
 max_denials = 3                 # auto-deny after this many denials
+
+[notifications]
+desktop = true                  # desktop notifications for security events; false: log and keyhole status only
 ```
 
 ### OS keyring
@@ -345,7 +348,7 @@ Everyone who clones the project resolves the same references against their own p
 ```
 keyhole apply [--harness claude-code|codex] [--in keyhole.json] [--out path] [--force] [-q]
 keyhole remove [--out path]
-keyhole status [--flush-secrets] [--json]
+keyhole status [--flush-secrets] [--json] [--ack]
 keyhole prune
 keyhole approvals list [--json]
 keyhole approvals revoke <server>
@@ -362,7 +365,7 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 | --- | --- |
 | `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness file and writes it, with the built-in `keyhole` server next to yours. Without `keyhole.json` the project has only the built-in server, and `apply` says so on stderr, even with `-q`, because any servers applied before are removed (an `--in` file that does not exist is an error). Run it whenever `keyhole.json` changes; it is idempotent. |
 | `remove` | Drops the project's profile and removes its entries from the harness file (pass the same `--out` as `apply`). |
-| `status` | Shows profiles, running servers, providers and pending approvals. `--flush-secrets` clears cached secrets and a remembered 1Password denial. |
+| `status` | Shows security events first, then profiles, running servers, providers and pending approvals. `--ack` clears the events it shows. `--flush-secrets` clears cached secrets and a remembered 1Password denial. |
 | `prune` | Removes profiles (not files) whose project directory is gone or that were unused for `prune_after`. The daemon also prunes at start and hourly. |
 
 **`apply` output.** One line per server: `✓ name url`, `✗ name denied` or `✗ name error: ...`. A server fails with `error` when the daemon cannot find or read its command, or when it uses a reference whose provider is not enabled. Exit code: `0` all ready, `2` some denied or failed, `1` hard error. Warnings go to stderr, even with `-q`, and do not change the exit code; read them, since one says git tracks the harness file and its endpoint token.
@@ -440,6 +443,22 @@ A project setup script simply runs `keyhole apply` (add `--harness codex` for Co
 3. `keyhole approve <id>` or `keyhole deny <id>` within `timeouts.approval`; an unanswered request fails with `approval timed out`.
 
 This mode gives no protection against an unsandboxed agent, which can run the same commands.
+
+## Security events
+
+The daemon shows a desktop notification when something looks like an attack on keyhole or is refused for your safety:
+
+| Notification | What happened |
+| --- | --- |
+| Blocked another user | A process of another user tried the control socket. |
+| Blocked root | A root process tried the control socket, most often keyhole run with `sudo`. Run it without. |
+| Blocked unknown connection | keyhole could not tell who connected to the control socket. |
+| Blocked a web page | A request with a foreign Host or Origin reached a local endpoint: a web page may be trying to reach keyhole. |
+| Wrong token for &lt;server&gt; | A local program used a wrong endpoint token. After `remove` and `apply`, restart your agent so it reads the new config. |
+| Blocked redirect from &lt;server&gt; | A remote server redirected to another site; keyhole did not follow, so its headers were not sent. If the server moved, update its URL. |
+| &lt;server&gt; still trying to start | You denied the server `max_denials` times and something still starts it, usually your agent reconnecting. Remove it from `keyhole.json` if you don't want it. |
+
+Each kind is shown at most once every 10 minutes for the same project and server, or for the same user (the last one once until the daemon restarts). `keyhole status` lists them all, with counts, until you run `keyhole status --ack`; the list is kept in memory only. Without a desktop session, or with `[notifications] desktop = false`, they appear only there and in the daemon log. On Linux the daemon uses the freedesktop notification service on its session bus; on macOS, `osascript`, so the notifications come from Script Editor, which you may have to allow once.
 
 ## Troubleshooting
 

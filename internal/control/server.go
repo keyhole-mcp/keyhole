@@ -10,7 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
+
+	"github.com/keyhole-mcp/keyhole/internal/events"
 )
 
 // maxBody bounds request bodies.
@@ -51,6 +54,14 @@ func NewHandler(svc Service) http.Handler {
 	mux.HandleFunc("POST /v1/prune", func(w http.ResponseWriter, _ *http.Request) {
 		ids, err := svc.Prune()
 		reply(w, PruneResponse{Removed: ids}, err)
+	})
+	mux.HandleFunc("POST /v1/events/ack", func(w http.ResponseWriter, r *http.Request) {
+		var req AckRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		svc.AckEvents(req.UpTo)
+		reply(w, nil, nil)
 	})
 	mux.HandleFunc("GET /v1/approvals", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, svc.Approvals(), nil)
@@ -122,9 +133,15 @@ func Serve(ctx context.Context, sockPath string, h http.Handler) error {
 // on sockPath and makes the socket 0600. Connections from any other user are
 // closed on accept. It refuses to replace a regular file or a socket that
 // another daemon still serves.
-func Listen(sockPath string) (net.Listener, error) { return listenUID(sockPath, os.Getuid()) }
+func Listen(sockPath string) (net.Listener, error) { return listenUID(sockPath, os.Getuid(), nil) }
 
-func listenUID(sockPath string, uid int) (net.Listener, error) {
+// ListenReport is Listen that also reports each rejected peer as a security
+// event (report may be nil).
+func ListenReport(sockPath string, report events.ReportFunc) (net.Listener, error) {
+	return listenUID(sockPath, os.Getuid(), report)
+}
+
+func listenUID(sockPath string, uid int, report events.ReportFunc) (net.Listener, error) {
 	dir := filepath.Dir(sockPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("control socket dir: %w", err)
@@ -152,13 +169,14 @@ func listenUID(sockPath string, uid int) (net.Listener, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("control socket: %w", err)
 	}
-	return &peerListener{Listener: ln, uid: uid}, nil
+	return &peerListener{Listener: ln, uid: uid, report: report}, nil
 }
 
 // peerListener closes connections whose peer uid differs from uid.
 type peerListener struct {
 	net.Listener
-	uid int
+	uid    int
+	report events.ReportFunc
 }
 
 func (l *peerListener) Accept() (net.Conn, error) {
@@ -175,11 +193,17 @@ func (l *peerListener) Accept() (net.Conn, error) {
 		uid, err := peerUID(uc)
 		if err != nil {
 			slog.Warn("control: peer credentials unavailable; closing connection", "err", err)
+			if l.report != nil {
+				l.report(events.ControlPeerUnknown, events.Source{})
+			}
 			_ = c.Close()
 			continue
 		}
 		if uid != l.uid {
 			slog.Warn("control: rejected connection from another user", "uid", uid)
+			if l.report != nil {
+				l.report(events.ControlOtherUser, events.Source{Detail: strconv.Itoa(uid)})
+			}
 			_ = c.Close()
 			continue
 		}

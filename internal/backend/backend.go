@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/keyhole-mcp/keyhole/internal/approval"
+	"github.com/keyhole-mcp/keyhole/internal/events"
 	"github.com/keyhole-mcp/keyhole/internal/spec"
 	"github.com/keyhole-mcp/keyhole/internal/upstream"
 )
@@ -114,8 +115,17 @@ func (b *Backend) Err(err error) error {
 	return upstream.SanitizeError(b.name, r, err)
 }
 
-func (b *Backend) handlers() upstream.Handlers {
+// handlers routes the backend's server-initiated traffic. d is the
+// definition this connection was started for; a refused redirect is reported
+// under its key and project.
+func (b *Backend) handlers(d Def) upstream.Handlers {
+	var redirect func()
+	if report := b.m.deps.Report; report != nil {
+		src := events.Source{Profile: d.Key.Profile, Server: d.Key.Server, Project: d.ProjectDir}
+		redirect = func() { report(events.RedirectRefused, src) }
+	}
 	return upstream.Handlers{
+		RedirectRefused: redirect,
 		Elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 			b.Touch()
 			sink, ok := b.inflight.Single()
@@ -237,7 +247,7 @@ func (b *Backend) connect(ctx context.Context, d Def, req approval.Request, pre 
 			return resolveErr(d.Key.Server, err)
 		}
 	}
-	cs, err := b.m.deps.Connect(ctx, d.Key.Server, r, req.Executable, b.handlers())
+	cs, err := b.m.deps.Connect(ctx, d.Key.Server, r, req.Executable, b.handlers(d))
 	b.mu.Lock()
 	if err != nil {
 		if ctx.Err() == nil { // a cancelled caller is not a backend failure

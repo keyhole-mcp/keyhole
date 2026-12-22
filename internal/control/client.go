@@ -79,6 +79,11 @@ func (c *Client) FlushSecrets() error {
 	return c.call(http.MethodPost, "/v1/secrets/flush", nil, nil)
 }
 
+// AckEvents acknowledges the security events with ID <= upTo.
+func (c *Client) AckEvents(upTo uint64) error {
+	return c.call(http.MethodPost, "/v1/events/ack", AckRequest{UpTo: upTo}, nil)
+}
+
 // Prune removes stale profiles and returns their ids.
 func (c *Client) Prune() ([]string, error) {
 	var out PruneResponse

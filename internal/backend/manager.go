@@ -16,6 +16,7 @@ import (
 
 	"github.com/keyhole-mcp/keyhole/internal/approval"
 	"github.com/keyhole-mcp/keyhole/internal/config"
+	"github.com/keyhole-mcp/keyhole/internal/events"
 	"github.com/keyhole-mcp/keyhole/internal/secrets"
 	"github.com/keyhole-mcp/keyhole/internal/spec"
 	"github.com/keyhole-mcp/keyhole/internal/upstream"
@@ -44,6 +45,9 @@ type Deps struct {
 	Now      func() time.Time
 	After    func(time.Duration) <-chan time.Time
 	Log      *slog.Logger
+	// Report, if not nil, receives security events: a start refused because
+	// the server was auto-denied, and a refused cross-origin redirect.
+	Report events.ReportFunc
 }
 
 // Stat describes one holder of a backend.
@@ -150,6 +154,11 @@ func (m *Manager) Acquire(ctx context.Context, d Def, l Listener) (*Backend, err
 		}
 		m.failMu.Unlock()
 	case ctx.Err() == nil && !errors.Is(err, ErrClosed):
+		if gated && errors.Is(err, approval.ErrAutoDenied) && m.deps.Report != nil {
+			// Not the user's own denial: something still starts a server
+			// the user denied repeatedly. keyhole apply does not come here.
+			m.deps.Report(events.AutoDenied, events.Source{Profile: d.Key.Profile, Server: d.Key.Server, Project: d.ProjectDir})
+		}
 		m.logStartFailure(d.Key, err)
 		if !gated {
 			m.recordFailure(err.Error(), d.Key, epoch)

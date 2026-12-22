@@ -35,12 +35,14 @@ func (d Duration) MarshalText() ([]byte, error) {
 
 // Config is the daemon configuration.
 type Config struct {
-	Listen     string          `toml:"listen"`
-	Providers  ProvidersConfig `toml:"providers"`
-	Env        EnvConfig       `toml:"env"`
-	Timeouts   TimeoutsConfig  `toml:"timeouts"`
-	Approval   ApprovalConfig  `toml:"approval"`
-	PruneAfter Duration        `toml:"prune_after"`
+	Listen    string          `toml:"listen"`
+	Providers ProvidersConfig `toml:"providers"`
+	Env       EnvConfig       `toml:"env"`
+	Timeouts  TimeoutsConfig  `toml:"timeouts"`
+	Approval  ApprovalConfig  `toml:"approval"`
+	// Notifications configures desktop notifications for security events.
+	Notifications NotificationsConfig `toml:"notifications"`
+	PruneAfter    Duration            `toml:"prune_after"`
 	// LogLevel is "debug", "info", "warn" or "error".
 	LogLevel string `toml:"log_level"`
 	// Testing is accepted only by integration builds; see testing_*.go.
@@ -87,6 +89,12 @@ type TimeoutsConfig struct {
 	Elicitation Duration `toml:"elicitation"`
 }
 
+// NotificationsConfig is the [notifications] table. Desktop false keeps
+// security events in the log and the keyhole status list only.
+type NotificationsConfig struct {
+	Desktop bool `toml:"desktop"`
+}
+
 type ApprovalConfig struct {
 	// Headless is "deny" or "cli".
 	Headless   string `toml:"headless"`
@@ -103,9 +111,10 @@ func defaults() Config {
 			BackendIdle: Duration(10 * time.Minute),
 			Elicitation: Duration(10 * time.Minute),
 		},
-		Approval:   ApprovalConfig{Headless: "deny", MaxDenials: 3},
-		PruneAfter: Duration(720 * time.Hour),
-		LogLevel:   "info",
+		Approval:      ApprovalConfig{Headless: "deny", MaxDenials: 3},
+		Notifications: NotificationsConfig{Desktop: true},
+		PruneAfter:    Duration(720 * time.Hour),
+		LogLevel:      "info",
 	}
 }
 

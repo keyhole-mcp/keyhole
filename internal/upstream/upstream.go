@@ -32,6 +32,9 @@ type Handlers struct {
 	Elicit      func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
 	Progress    func(context.Context, *mcp.ProgressNotificationClientRequest)
 	ListChanged func(kind string) // "tools", "prompts" or "resources"
+	// RedirectRefused is called when an HTTP backend redirects to another
+	// origin and keyhole refuses to follow.
+	RedirectRefused func()
 }
 
 // Connect starts (stdio) or dials (http) the backend and initializes an MCP
@@ -64,7 +67,7 @@ func Connect(ctx context.Context, name string, r spec.Resolved, exe string, h Ha
 			log:   slog.With("server", name),
 		}
 	} else {
-		hc, err := newHTTPClient(r.URL.Reveal(), r.Headers)
+		hc, err := newHTTPClient(r.URL.Reveal(), r.Headers, h.RedirectRefused)
 		if err != nil {
 			return nil, fmt.Errorf("connect %s: %w", name, err)
 		}

@@ -61,6 +61,7 @@ type env struct {
 	logs    *syncBuf
 	appr    *approval.Fake
 	client  *control.Client
+	notes   *fakeNotifier // never the real desktop
 
 	realApprover bool              // use the daemon's own approver instead of the Fake
 	gui          approval.Approver // the dialog behind the daemon's own approver
@@ -85,6 +86,7 @@ func newEnv(t *testing.T) *env {
 		project: t.TempDir(),
 		clk:     &clock{t: time.Now()},
 		logs:    &syncBuf{},
+		notes:   newFakeNotifier(),
 	}
 	e.client = control.NewClient(e.dirs.SocketPath())
 	return e
@@ -108,6 +110,7 @@ func (e *env) start() {
 			Providers: []secrets.Provider{prov},
 			Now:       e.clk.Now,
 			Logger:    slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			Notifier:  e.notes,
 		})
 	}()
 	deadline := time.Now().Add(10 * time.Second)
