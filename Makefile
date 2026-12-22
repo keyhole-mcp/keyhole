@@ -4,7 +4,7 @@ GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 LDFLAGS := -X github.com/keyhole-mcp/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup vendor build test test-integration vet lint vulncheck fmt hooks-test licenses-test archive-test rerun-test release-snapshot packages-test
+.PHONY: setup vendor build test test-integration vet lint vulncheck fuzz fmt hooks-test licenses-test archive-test rerun-test release-snapshot packages-test
 
 setup:
 	git config core.hooksPath .githooks
@@ -27,6 +27,11 @@ vet:
 	go vet ./...
 	go vet -tags integration,manual ./...
 
+# Fuzzes the reference parser beyond its seed inputs (FUZZTIME=60s by
+# default). A failing input is written to internal/subst/testdata/fuzz/.
+FUZZTIME ?= 60s
+fuzz:
+	go test -run='^$$' -fuzz=FuzzExpand -fuzztime=$(FUZZTIME) ./internal/subst
 
 # Lints the code built for Linux and for macOS, whatever the host: each run
 # sees only the files of its GOOS. Each OS is linted twice: without build

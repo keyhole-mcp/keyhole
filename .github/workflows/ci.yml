@@ -73,6 +73,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # The slowest green run took about 6 minutes; a hung test would
+    # otherwise hold the runner (on macOS, the scarce one) for 6 hours.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,7 +181,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --offline --no-progress README.md AGENTS.md documentation/
+          args: --offline --no-progress README.md AGENTS.md CONTRIBUTING.md SECURITY.md documentation/
           fail: true
 
   # The one CI check the main ruleset requires. Matrix jobs report under
