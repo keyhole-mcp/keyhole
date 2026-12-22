@@ -14,16 +14,16 @@ import (
 // osascript would approve every request.
 const osascriptPath = "/usr/bin/osascript"
 
-// osascriptCommand builds the dialog command for text.
-func osascriptCommand(ctx context.Context, text string) *exec.Cmd {
-	return exec.CommandContext(ctx, osascriptPath, osascriptArgs(text)...)
+// osascriptCommand builds the alert command for d.
+func osascriptCommand(ctx context.Context, d Dialog) *exec.Cmd {
+	return exec.CommandContext(ctx, osascriptPath, osascriptArgs(d)...)
 }
 
 // newOsascript is osascriptCommand; tests replace it.
 var newOsascript = osascriptCommand
 
 func (GUI) Ask(ctx context.Context, r Request) (bool, error) {
-	out, err := newOsascript(ctx, r.DialogText()).CombinedOutput()
+	out, err := newOsascript(ctx, r.Dialog()).CombinedOutput()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}

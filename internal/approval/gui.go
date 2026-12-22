@@ -1,37 +1,34 @@
 package approval
 
-import (
-	"html"
-	"strings"
-)
+import "strings"
 
 // GUI shows a native dialog: /usr/bin/osascript on macOS; on Linux zenity or
 // kdialog, found only in root-owned system directories.
 type GUI struct{}
 
-// zenityArgs: no markup, Cancel focused by default, text as one argv element.
-func zenityArgs(msg string) []string {
-	return []string{"--question", "--title=keyhole", "--no-markup", "--no-wrap", "--default-cancel", "--text=" + msg}
+// zenityArgs shows d as Pango markup (escaped by Dialog.Pango) with Deny
+// focused by default; the text is one argv element.
+func zenityArgs(d Dialog) []string {
+	return []string{"--question", "--title=keyhole", "--icon=dialog-warning", "--no-wrap", "--default-cancel",
+		"--ok-label=Allow", "--cancel-label=Deny", "--text=" + d.Pango()}
 }
 
-// kdialogArgs uses the warning variant; kdialog has no option to default to No.
-func kdialogArgs(msg string) []string {
-	return []string{"--title", "keyhole", "--warningyesno", kdialogText(msg)}
+// kdialogArgs shows d as Qt rich text (escaped by Dialog.Qt) in the warning
+// variant; kdialog has no option to default to No.
+func kdialogArgs(d Dialog) []string {
+	return []string{"--title", "keyhole", "--warningyesno", d.Qt(), "--yes-label", "Allow", "--no-label", "Deny"}
 }
 
-// kdialogText renders msg literally: kdialog treats HTML-looking text as rich
-// text, so everything is escaped and wrapped explicitly.
-func kdialogText(msg string) string {
-	return "<qt>" + strings.ReplaceAll(html.EscapeString(msg), "\n", "<br>") + "</qt>"
-}
-
-// osascriptArgs passes msg as argv; it is never part of the script source.
-func osascriptArgs(msg string) []string {
+// osascriptArgs shows d as an alert: the headline in bold, the plain-text
+// rows and warnings under it. Both are argv items, never part of the script
+// source.
+func osascriptArgs(d Dialog) []string {
+	_, details, _ := strings.Cut(d.Plain(), "\n\n")
 	return []string{
 		"-e", "on run argv",
-		"-e", `display dialog (item 1 of argv) with title "keyhole" buttons {"Deny","Allow"} default button "Deny" cancel button "Deny"`,
+		"-e", `display alert (item 1 of argv) message (item 2 of argv) as warning buttons {"Deny","Allow"} default button "Deny" cancel button "Deny"`,
 		"-e", "end run",
-		"--", msg,
+		"--", d.Headline, details,
 	}
 }
 
