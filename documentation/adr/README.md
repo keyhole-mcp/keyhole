@@ -8,7 +8,7 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0002](0002-explicit-scheme-references.md) | Explicit scheme references, no bare variables | Accepted |
 | [0003](0003-pluggable-providers-native-1password.md) | Pluggable providers; native 1Password integration | Accepted |
 | [0004](0004-release-builds-native-cgo.md) | Release builds on native runners with CGO | Accepted, amended by [0018](0018-draft-first-immutable-releases.md), [0020](0020-ci-minute-budget.md), [0023](0023-linux-packages-with-nfpm.md) |
-| [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted, amended by [0016](0016-oauth-sign-in-through-approval-gate.md) |
+| [0005](0005-threat-model-and-approval-gate.md) | Threat model tiers and the GUI approval gate | Accepted, amended by [0016](0016-oauth-sign-in-through-approval-gate.md), [0027](0027-approval-dialog-markup.md) |
 | [0006](0006-approvals-in-memory-only.md) | Approvals held in memory only | Accepted |
 | [0007](0007-protocol-aware-proxy.md) | Protocol-aware proxy with elicitation translation | Accepted |
 | [0008](0008-per-profile-endpoints.md) | Per-profile endpoints, bearer token, Host/Origin checks, dual handler routing | Accepted |
@@ -30,3 +30,4 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0024](0024-public-repository-supply-chain.md) | Public repository: Apache-2.0, shipped third-party licenses, automated supply-chain checks | Accepted |
 | [0025](0025-full-ci-matrix-on-every-pull-request.md) | Full CI matrix on every pull request, one required check | Accepted |
 | [0026](0026-desktop-notifications-for-security-events.md) | Desktop notifications for security events | Accepted |
+| [0027](0027-approval-dialog-markup.md) | Approval dialog rendered with escaped markup | Accepted |

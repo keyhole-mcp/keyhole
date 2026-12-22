@@ -19,7 +19,7 @@ func TestOsascriptCommandIgnoresPATH(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	cmd := osascriptCommand(context.Background(), "dialog text")
+	cmd := osascriptCommand(context.Background(), Dialog{Headline: "h"})
 	if cmd.Path != "/usr/bin/osascript" || len(cmd.Args) == 0 || cmd.Args[0] != "/usr/bin/osascript" {
 		t.Fatalf("command path %q args[0] %q, want /usr/bin/osascript", cmd.Path, cmd.Args)
 	}
@@ -29,7 +29,7 @@ func TestOsascriptCommandIgnoresPATH(t *testing.T) {
 func TestOsascriptMissingIsNoGUI(t *testing.T) {
 	old := newOsascript
 	t.Cleanup(func() { newOsascript = old })
-	newOsascript = func(ctx context.Context, _ string) *exec.Cmd {
+	newOsascript = func(ctx context.Context, _ Dialog) *exec.Cmd {
 		return exec.CommandContext(ctx, filepath.Join(t.TempDir(), "osascript"))
 	}
 	if _, err := (GUI{}).Ask(context.Background(), Request{Server: "s"}); !errors.Is(err, ErrNoGUI) {

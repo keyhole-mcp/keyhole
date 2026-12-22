@@ -41,9 +41,42 @@ func TestPickLinuxDialog(t *testing.T) {
 	}
 }
 
+func TestPickLinuxDialogPrefersKdialogOnKDE(t *testing.T) {
+	has := func(names ...string) func(string) (string, error) {
+		return func(n string) (string, error) {
+			for _, x := range names {
+				if x == n {
+					return "/usr/bin/" + n, nil
+				}
+			}
+			return "", errors.New("nf")
+		}
+	}
+	for _, tc := range []struct {
+		desktop string
+		tools   []string
+		want    string
+	}{
+		{"KDE", []string{"zenity", "kdialog"}, "kdialog"},
+		{"kde", []string{"zenity", "kdialog"}, "kdialog"},
+		{"ubuntu:KDE", []string{"zenity", "kdialog"}, "kdialog"},
+		{"KDE", []string{"zenity"}, "zenity"},
+		{"GNOME", []string{"zenity", "kdialog"}, "zenity"},
+		{"KDEish", []string{"zenity", "kdialog"}, "zenity"},
+		{"", []string{"zenity", "kdialog"}, "zenity"},
+	} {
+		env := map[string]string{"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": tc.desktop}
+		n, p, err := pickLinuxDialog(func(k string) string { return env[k] }, has(tc.tools...), nil)
+		if err != nil || n != tc.want || p != "/usr/bin/"+tc.want {
+			t.Errorf("desktop %q tools %v: got %q %q %v, want %q", tc.desktop, tc.tools, n, p, err, tc.want)
+		}
+	}
+}
+
 func TestParseShowEnvironment(t *testing.T) {
 	out := "DISPLAY=:1\n" +
 		"WAYLAND_DISPLAY=wayland-1\n" +
+		"XDG_CURRENT_DESKTOP=KDE\n" +
 		"XAUTHORITY=$'/tmp/x\\nauth'\n" + // shell-escaped: skipped
 		"garbage line\n" +
 		"=novalue\n" +
@@ -54,8 +87,9 @@ func TestParseShowEnvironment(t *testing.T) {
 	// XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are never taken from the
 	// user manager: the daemon's own values are right for its session.
 	want := map[string]string{
-		"DISPLAY":         ":1",
-		"WAYLAND_DISPLAY": "wayland-1",
+		"DISPLAY":             ":1",
+		"WAYLAND_DISPLAY":     "wayland-1",
+		"XDG_CURRENT_DESKTOP": "KDE",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)

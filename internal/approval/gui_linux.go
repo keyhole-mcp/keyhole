@@ -13,11 +13,12 @@ import (
 )
 
 // liveKeys are the display variables taken from the systemd user manager's
-// live environment. XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS always come
+// live environment. XDG_CURRENT_DESKTOP only picks which root-owned dialog
+// tool is shown (see pickLinuxDialog). XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS always come
 // from the daemon's own environment: they are correct for its session, and
 // taking them from the user manager would let anyone who can change that
 // environment redirect the dialog's runtime directory and bus.
-var liveKeys = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"}
+var liveKeys = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP"}
 
 // liveEnvTimeout bounds the systemctl call made before each dialog.
 const liveEnvTimeout = 2 * time.Second
@@ -43,11 +44,11 @@ func askLinux(ctx context.Context, r Request, base []string, live func(context.C
 	if err != nil {
 		return false, err
 	}
-	msg := r.DialogText()
+	d := r.Dialog()
 	if tool == "zenity" {
-		return runDialog(ctx, env, path, zenityArgs(msg), 1)
+		return runDialog(ctx, env, path, zenityArgs(d), 1)
 	}
-	return runDialog(ctx, env, path, kdialogArgs(msg), 1, 2)
+	return runDialog(ctx, env, path, kdialogArgs(d), 1, 2)
 }
 
 // systemdSessionEnv reads the display variables from the systemd user
@@ -128,16 +129,32 @@ func envLookup(env []string) func(string) string {
 
 // pickLinuxDialog finds a usable dialog tool with lookPath or returns
 // ErrNoGUI; dirs are the directories lookPath searches, named in the error.
+// zenity comes first, except on KDE, where kdialog matches the desktop.
 func pickLinuxDialog(getenv func(string) string, lookPath func(string) (string, error), dirs []string) (string, string, error) {
 	if getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" {
 		return "", "", ErrNoGUI
 	}
-	for _, t := range []string{"zenity", "kdialog"} {
+	order := []string{"zenity", "kdialog"}
+	if isKDE(getenv("XDG_CURRENT_DESKTOP")) {
+		order = []string{"kdialog", "zenity"}
+	}
+	for _, t := range order {
 		if p, err := lookPath(t); err == nil {
 			return t, p, nil
 		}
 	}
 	return "", "", fmt.Errorf("%w: no root-owned zenity or kdialog in %s", ErrNoGUI, strings.Join(dirs, ", "))
+}
+
+// isKDE reports whether the colon-separated XDG_CURRENT_DESKTOP list names
+// KDE.
+func isKDE(desktops string) bool {
+	for _, d := range strings.Split(desktops, ":") {
+		if strings.EqualFold(d, "KDE") {
+			return true
+		}
+	}
+	return false
 }
 
 // runDialog runs a dialog command with env; exit codes in denyCodes mean
