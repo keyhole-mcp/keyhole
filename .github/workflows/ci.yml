@@ -96,6 +96,12 @@ jobs:
           # with the toolchain from go.mod so it can load this module.
           version: v2.16.0
           install-mode: goinstall
+      # The action lints only the host's files. Linting the macOS files here
+      # catches darwin-only findings on draft pull requests too, before the
+      # macOS legs run.
+      - name: lint (macOS files)
+        if: runner.os == 'Linux'
+        run: GOOS=darwin golangci-lint run
       - name: test
         run: go test -race ./...
       - name: integration test
