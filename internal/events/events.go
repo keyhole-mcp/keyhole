@@ -28,7 +28,8 @@ const (
 
 const (
 	// notifyWindow is the minimum time between two notifications (and two
-	// recorder log lines) for the same kind, profile and server.
+	// recorder log lines) for the same key: kind, profile and server, and
+	// for control_other_user the uid (keyOf).
 	notifyWindow = 10 * time.Minute
 	// maxEvents caps the unacknowledged list; the oldest are dropped.
 	maxEvents = 100
@@ -46,8 +47,9 @@ type Source struct{ Profile, Server, Project, Detail string }
 // callers check before calling.
 type ReportFunc func(Kind, Source)
 
-// Event is one entry of the list. Repeats of the same kind, profile and
-// server merge into one entry, which then gets a new, higher ID.
+// Event is one entry of the list. Repeats with the same key (kind, profile
+// and server, and for control_other_user the uid) merge into one entry,
+// which then gets a new, higher ID.
 type Event struct {
 	ID      uint64    `json:"id"`
 	Kind    Kind      `json:"kind"`
