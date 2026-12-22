@@ -12,8 +12,9 @@ set -eu
 : "${RUN:?}" "${ATTEMPT:?}" "${WORKFLOW:?}" "${EVENT:?}" "${BRANCH:?}" "${SHA:?}" "${GH_REPO:?}"
 MAX_ATTEMPT=${MAX_ATTEMPT:-4}
 POLL=${POLL:-30}
-# Polls per attempt: 120 minutes at the default interval.
-POLLS=${POLLS:-240}
+# Polls per attempt: 100 minutes at the default interval, so three attempts
+# and the Release check fit in the workflow's 350-minute job timeout.
+POLLS=${POLLS:-200}
 dir=$(dirname "$0")
 
 run_field() { gh api "repos/$GH_REPO/actions/runs/$RUN" --jq "$1"; }
@@ -29,7 +30,7 @@ attempt=$ATTEMPT reran=0
 while :; do
 	jobs=$(sh "$dir/unsuccessful-jobs.sh" "$RUN" "$attempt")
 	[ -z "$jobs" ] || printf 'attempt %s:\n%s\n' "$attempt" "$jobs"
-	decision=$(printf '%s' "$jobs" | sh "$dir/rerun-decision.sh")
+	decision=$(printf '%s\n' "$jobs" | sh "$dir/rerun-decision.sh")
 	case $decision in
 	rerun) ;;
 	*)
@@ -57,7 +58,13 @@ while :; do
 	next=$((attempt + 1))
 	echo "re-ran the failed jobs of run $RUN; waiting for attempt $next"
 	i=0
-	until [ "$(run_field '"\(.run_attempt) \(.status)"')" = "$next completed" ]; do
+	while :; do
+		state=$(run_field '"\(.run_attempt) \(.status)"')
+		[ "$state" != "$next completed" ] || break
+		if [ "${state%% *}" -gt "$next" ]; then
+			echo "someone else re-ran run $RUN (now attempt ${state%% *}); leaving it to them"
+			exit 0
+		fi
 		i=$((i + 1))
 		if [ "$i" -gt "$POLLS" ]; then
 			echo "::error::attempt $next of run $RUN did not finish in time"
@@ -76,14 +83,16 @@ done
 # unreleased.
 if [ "$WORKFLOW" = CI ] && [ "$EVENT" = push ] && [ "$BRANCH" = main ] && [ "$(run_field .conclusion)" = success ]; then
 	# The failed first attempt already started a Release run, which skipped
-	# its jobs; only one started after the last attempt counts.
+	# its jobs; only one started after the last attempt counts. A Release
+	# run carries main's tip when it starts, not $SHA, and a newer commit's
+	# release includes $SHA, so any Release run started since counts.
 	since=$(run_field .run_started_at)
 	i=0
 	while [ "$i" -lt 20 ]; do
-		found=$(gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?head_sha=$SHA" \
+		found=$(gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?per_page=20" \
 			--jq "[.workflow_runs[] | select(.created_at >= \"$since\")] | length")
 		if [ "$found" -gt 0 ]; then
-			echo "a Release run for $SHA exists"
+			echo "a Release run started after attempt $attempt of run $RUN"
 			exit 0
 		fi
 		i=$((i + 1))

@@ -30,6 +30,11 @@ expect stop "cancelled by a newer push" \
 expect stop "the release job failed" \
 	"other${t}release\nno-runner${t}build (macos-latest, darwin, amd64)\n"
 expect stop "only ci-ok failed" "other${t}ci-ok\n"
+# The last line without a trailing newline still counts.
+expect rerun "one line, no trailing newline" "no-runner${t}build (macos-latest, darwin, arm64)"
+expect stop "a failure on the last line, no trailing newline" \
+	"no-runner${t}test (macos-latest)\nother${t}test (ubuntu-latest)"
+expect stop "blank lines only" "\n\n"
 if printf 'bogus\n' | sh scripts/rerun-decision.sh >/dev/null 2>&1; then bad "malformed line accepted"; fi
 
 [ "$fail" -eq 0 ] && echo "rerun-decision tests passed"

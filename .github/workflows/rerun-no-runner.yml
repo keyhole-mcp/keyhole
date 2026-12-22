@@ -25,8 +25,9 @@ jobs:
       github.event.workflow_run.run_attempt < 4 &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    # Up to three attempts of up to 120 minutes each.
-    timeout-minutes: 380
+    # Up to three attempts of up to 100 minutes each, under GitHub's
+    # 360-minute limit for a job.
+    timeout-minutes: 350
     permissions:
       # Read the run's jobs and re-run them.
       actions: write

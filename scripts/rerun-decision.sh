@@ -7,8 +7,10 @@
 set -eu
 tab=$(printf '\t')
 no_runner=0 others=
-while IFS=$tab read -r reason name; do
+# A last line without a newline still counts; blank lines are skipped.
+while IFS=$tab read -r reason name || [ -n "$reason" ]; do
 	case $reason in
+	'') ;;
 	no-runner) no_runner=$((no_runner + 1)) ;;
 	other) [ "$name" = ci-ok ] || others="$others${others:+, }$name" ;;
 	*) echo "unreadable job line: $reason" >&2; exit 2 ;;
