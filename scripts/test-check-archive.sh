@@ -29,6 +29,9 @@ archive() {
 mkdir -p "$tmp/out"
 archive 1.0.0_linux_amd64 linux amd64
 archive 1.0.0_darwin_arm64 darwin arm64
+archive 1.0.0_linux_arm64 linux arm64
+# A linux/arm64 binary in an archive named for linux/amd64.
+archive 5.0.0_linux_amd64 linux arm64
 # A darwin/arm64 binary in an archive named for darwin/amd64.
 archive 2.0.0_darwin_amd64 darwin arm64
 archive 3.0.0_linux_amd64 linux amd64 THIRD_PARTY_LICENSES
@@ -41,12 +44,15 @@ check() { (cd "$tmp/out" && sh "$script" "$@") >"$tmp/log" 2>&1; }
 
 check 1.0.0 linux amd64 || bad "linux/amd64 archive rejected: $(cat "$tmp/log")"
 check 1.0.0 darwin arm64 || bad "darwin/arm64 archive rejected: $(cat "$tmp/log")"
+check 1.0.0 linux arm64 || bad "linux/arm64 archive rejected: $(cat "$tmp/log")"
+if check 5.0.0 linux amd64; then bad "arm64 ELF accepted as linux/amd64"; fi
 if check 2.0.0 darwin amd64; then bad "arm64 binary accepted as darwin/amd64"; fi
 grep -q 'want darwin/amd64' "$tmp/log" || bad "wrong-arch error does not name the target: $(cat "$tmp/log")"
 if check 3.0.0 linux amd64; then bad "archive without THIRD_PARTY_LICENSES accepted"; fi
 grep -q 'missing THIRD_PARTY_LICENSES' "$tmp/log" || bad "missing-file error does not name the file: $(cat "$tmp/log")"
 if check 4.0.0 linux amd64; then bad "archive with a wrong checksum accepted"; fi
 if check 1.0.0 linux; then bad "two arguments accepted"; fi
+grep -q usage "$tmp/log" || bad "two arguments: no usage message: $(cat "$tmp/log")"
 
 [ "$fail" -eq 0 ] && echo "check-archive tests passed"
 exit "$fail"

@@ -4,7 +4,7 @@ GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 LDFLAGS := -X github.com/keyhole-mcp/keyhole/internal/version.Version=$(VERSION)
 
-.PHONY: setup vendor build test test-integration lint vulncheck fmt hooks-test licenses-test archive-test release-snapshot packages-test
+.PHONY: setup vendor build test test-integration lint vulncheck fmt hooks-test licenses-test archive-test rerun-test release-snapshot packages-test
 
 setup:
 	git config core.hooksPath .githooks
@@ -43,6 +43,10 @@ licenses-test:
 
 archive-test:
 	sh scripts/test-check-archive.sh
+
+rerun-test:
+	sh scripts/test-rerun-decision.sh
+	sh scripts/test-rerun-no-runner.sh
 
 release-snapshot:
 	sh scripts/build-release.sh 0.0.0-snapshot $$(go env GOOS) $$(go env GOARCH)
