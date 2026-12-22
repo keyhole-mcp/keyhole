@@ -13,7 +13,7 @@ func statKey(fi os.FileInfo) (fileKey, bool) {
 		return fileKey{}, false
 	}
 	return fileKey{
-		dev: uint64(st.Dev), ino: st.Ino, size: st.Size,
+		dev: st.Dev, ino: st.Ino, size: st.Size,
 		mtime: st.Mtim.Nano(), ctime: st.Ctim.Nano(),
 	}, true
 }

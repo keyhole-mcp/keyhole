@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -368,10 +369,26 @@ func callEchoEnv(t *testing.T, ep endpoint) string {
 func grepTree(t *testing.T, dir, needle string, skip ...string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() || slices.Contains(skip, p) {
+		// An unreadable file or directory fails the walk: skipping it would
+		// leave it unchecked. One that vanished meanwhile (the daemon still
+		// runs and saves through a temp file) has nothing left to check.
+		if err != nil {
+			if p != dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() || slices.Contains(skip, p) {
 			return nil
 		}
-		if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte(needle)) {
+		b, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(b, []byte(needle)) {
 			t.Errorf("secret found in %s", p)
 		}
 		return nil
@@ -592,7 +609,12 @@ func TestE2EBuiltinNewProject(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(r.project, ".mcp.json")); err == nil && strings.Contains(string(b), "keyhole") {
 		t.Errorf("keyhole entry remains after remove: %s", b)
 	}
-	resp, err := (&http.Client{Transport: headerRT(kh.headers)}).Post(kh.url, "application/json", strings.NewReader(`{}`))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, kh.url, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Transport: headerRT(kh.headers)}).Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 		t.Errorf("keyhole endpoint still answers after remove and stop: %d", resp.StatusCode)

@@ -65,7 +65,7 @@ packaging/          nfpm.yaml: .deb and .rpm package description (ADR 0023)
 scripts/            test-hooks.sh, build-release.sh (release build + package), check-packages.sh, third-party-licenses.sh (THIRD_PARTY_LICENSES from vendor/), test-licenses.sh, check-archive.sh (checks a release archive), test-check-archive.sh, rerun-no-runner.sh with unsuccessful-jobs.sh and rerun-decision.sh (re-runs jobs GitHub cancelled for lack of a runner), test-rerun-decision.sh, test-rerun-no-runner.sh
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/            dependabot.yml, dependency-review-config.yml (vulnerability and license allowlist)
-.github/workflows/  ci.yml, release.yml, vulncheck.yml, dependency-review.yml, scorecard.yml, rerun-no-runner.yml
+.github/workflows/  ci.yml, release.yml, vulncheck.yml, fuzz.yml, dependency-review.yml, scorecard.yml, rerun-no-runner.yml
 .claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
 .claude/worktrees/  agent worktrees, one per task (gitignored; see Worktrees)
 ```
@@ -78,7 +78,9 @@ Update this section whenever a package or directory is added or removed.
 - `make build`: build `bin/keyhole` (version injected via ldflags; `VERSION=x` overrides `dev`).
 - `make test`: `go test -race ./...`.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
-- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync), installed into `bin/` and run twice, with `GOOS=linux` and `GOOS=darwin`, so the other OS's files (`*_linux.go`, `*_darwin.go`, `//go:build linux` or `darwin` lines) are linted on any host. CI's Linux leg also lints the macOS files. Files behind the `integration` and `manual` tags are not linted.
+- `make vet`: `go vet ./...`, then again with `-tags integration,manual`, so the tagged files are vetted too. CI runs it on both OSes.
+- `make fuzz`: fuzz `FuzzExpand` (`internal/subst`) for `FUZZTIME` (default `60s`); `go test` alone runs only its seed inputs. `fuzz.yml` runs it weekly.
+- `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync), installed into `bin/` and run four times: with `GOOS=linux` and `GOOS=darwin`, so the other OS's files (`*_linux.go`, `*_darwin.go`, `//go:build linux` or `darwin` lines) are linted on any host, each once without build tags and once with `--build-tags integration,manual`, which adds the tagged test files (and drops the few `!integration` ones). CI's Linux leg runs the same four. The linters are set in `.golangci.yml`; `gosec` skips test code and the test helpers. A finding that is not a real problem gets a `//nolint:<linter> // <rule>: <reason>` on its line; `nolintlint` rejects a directive without a linter or a reason.
 - `make vendor`: `go mod tidy && go mod vendor`.
 - `make vulncheck`: govulncheck for the Linux and the macOS build, pinned by `GOVULNCHECK_VERSION` in the Makefile.
 - `make fmt`: gofmt the tree (excluding `vendor/`).
@@ -163,7 +165,7 @@ Update this section whenever a package or directory is added or removed.
 - Workflow-level `permissions` are `contents: read` or `{}`; each job that writes asks for its own write permissions. A workflow started by `workflow_run` never checks out a ref or SHA taken from the triggering run (`github.event.workflow_run.*`); the release workflow checks out `main` at `github.sha` (its tip when CI finished) and releases only when that is the commit CI passed; semantic-release refuses if `main` moves later. OpenSSF Scorecard flags both patterns (Token-Permissions, Dangerous-Workflow).
 - When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
 - Rulesets (Settings → Rules): `main` takes changes only through pull requests, merged as merge commits with every conversation resolved, and blocks force pushes and deletion. Its required checks are `ci-ok`, `govulncheck` and `dependency-review`, and the branch must be up to date with `main` before merging: after another pull request merges, rebase onto `origin/main` and let CI run again. `ci-ok`, the last job in `ci.yml`, fails when any other CI job failed or was cancelled, because the matrix jobs report under other names when they are skipped. A new job in `ci.yml` goes into `ci-ok`'s `needs`, and a new workflow that must gate merging goes into the ruleset. A second ruleset blocks deleting or moving `v*` tags; semantic-release still creates them.
-- Workflows besides CI and release: `vulncheck.yml` runs govulncheck on pull requests, pushes to `main` and weekly; `dependency-review.yml` checks the dependencies a pull request adds or updates for vulnerabilities and licenses; `scorecard.yml` runs OpenSSF Scorecard on `main` and weekly and publishes its results (the README badge); `rerun-no-runner.yml` re-runs the failed jobs of a CI or Release run when GitHub cancelled some of them because no runner picked them up and nothing else failed, waits for each new attempt, and stops after three re-runs (ADR 0028). `scorecard.yml` must keep to the Scorecard API's rules, or its results are rejected: no top-level `env` or `defaults`, no workflow-level write permissions, `id-token: write` only in the analysis job, and in that job only `actions/checkout`, `actions/upload-artifact`, `github/codeql-action/upload-sarif` and `ossf/scorecard-action`. Dependency review and Scorecard skip themselves while the repository is private.
+- Workflows besides CI and release: `vulncheck.yml` runs govulncheck on pull requests, pushes to `main` and weekly; `fuzz.yml` runs `make fuzz` weekly and on demand, and uploads a failing input as an artifact; `dependency-review.yml` checks the dependencies a pull request adds or updates for vulnerabilities and licenses; `scorecard.yml` runs OpenSSF Scorecard on `main` and weekly and publishes its results (the README badge); `rerun-no-runner.yml` re-runs the failed jobs of a CI or Release run when GitHub cancelled some of them because no runner picked them up and nothing else failed, waits for each new attempt, and stops after three re-runs (ADR 0028). `scorecard.yml` must keep to the Scorecard API's rules, or its results are rejected: no top-level `env` or `defaults`, no workflow-level write permissions, `id-token: write` only in the analysis job, and in that job only `actions/checkout`, `actions/upload-artifact`, `github/codeql-action/upload-sarif` and `ossf/scorecard-action`. Dependency review and Scorecard skip themselves while the repository is private.
 - The release build attests build provenance for each tarball and package with `actions/attest` (ADR 0024), which needs the job's `id-token` and `attestations` write permissions.
 
 ## Review process
@@ -211,7 +213,7 @@ Documentation-only typo fixes may skip steps 1–6 and the review condition of s
 
 ## Definition of done
 
-- Tests written first and passing (`make test`; `make test-integration` when relevant); `go vet`, gofmt and `make lint` clean.
+- Tests written first and passing (`make test`; `make test-integration` when relevant); `make vet`, gofmt and `make lint` clean.
 - No secrets in code, logs or tests.
 - Docs updated per the rules above.
 - Independently reviewed per the review process, with Critical and Important findings fixed and re-reviewed.

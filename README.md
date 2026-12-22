@@ -481,4 +481,4 @@ keyhole is licensed under the [Apache License 2.0](LICENSE). Release tarballs an
 
 ## Development
 
-See [AGENTS.md](AGENTS.md), [documentation/architecture.md](documentation/architecture.md) and the decision records in [documentation/adr/](documentation/adr/README.md). Dependencies are vendored; run `make vendor` after changing `go.mod`. Building and testing keyhole needs only Go (and a C compiler for CGO); Node is used only by the release workflow, pinned in `release/` (see AGENTS.md).
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). The full development rules are in [AGENTS.md](AGENTS.md); see also [documentation/architecture.md](documentation/architecture.md) and the decision records in [documentation/adr/](documentation/adr/README.md). Dependencies are vendored; run `make vendor` after changing `go.mod`. Building and testing keyhole needs only Go (and a C compiler for CGO); Node is used only by the release workflow, pinned in `release/` (see AGENTS.md).

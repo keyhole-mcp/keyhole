@@ -73,6 +73,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # The slowest green run took about 6 minutes; a hung test would
+    # otherwise hold the runner (on macOS, the scarce one) for 6 hours.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,19 +92,25 @@ jobs:
           git diff --exit-code -- vendor go.mod go.sum
           test -z "$(git status --porcelain -- vendor)"
       - name: vet
-        run: go vet ./...
+        run: make vet
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           # Keep in sync with GOLANGCI_LINT_VERSION in the Makefile. Built
           # with the toolchain from go.mod so it can load this module.
           version: v2.16.0
           install-mode: goinstall
-      # The action lints only the host's files. Linting the macOS files here
-      # too reports darwin-only findings without waiting for a macOS runner,
-      # which can take long to get (ADR 0028).
-      - name: lint (macOS files)
+      # The action lints only the host's files without build tags. Linting
+      # the macOS files here too reports darwin-only findings without waiting
+      # for a macOS runner, which can take long to get (ADR 0028). The runs
+      # with tags lint the integration- and manual-tagged files, as in
+      # `make lint`.
+      - name: lint (macOS files, tagged files)
         if: runner.os == 'Linux'
-        run: GOOS=darwin golangci-lint run
+        run: |
+          set -e
+          GOOS=darwin golangci-lint run
+          GOOS=linux golangci-lint run --build-tags integration,manual
+          GOOS=darwin golangci-lint run --build-tags integration,manual
       - name: test
         run: go test -race ./...
       - name: integration test
@@ -172,7 +181,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --offline --no-progress README.md AGENTS.md documentation/
+          args: --offline --no-progress README.md AGENTS.md CONTRIBUTING.md SECURITY.md documentation/
           fail: true
 
   # The one CI check the main ruleset requires. Matrix jobs report under

@@ -32,7 +32,7 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, owner-only; it needs the x bit
 		return nil, err
 	}
 	s := &Store{path: path, profiles: map[string]Profile{}, now: time.Now}

@@ -146,7 +146,7 @@ func listenUID(sockPath string, uid int, report events.ReportFunc) (net.Listener
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("control socket dir: %w", err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, owner-only; it needs the x bit
 		return nil, fmt.Errorf("control socket dir: %w", err)
 	}
 	if fi, err := os.Lstat(sockPath); err == nil {
@@ -227,7 +227,8 @@ func ServeListener(ctx context.Context, ln net.Listener, h http.Handler) error {
 		case <-stop:
 			return
 		}
-		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		// ctx is already done here; keep its values, not its cancellation.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		if srv.Shutdown(sctx) != nil {
 			_ = srv.Close()

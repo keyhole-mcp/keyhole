@@ -87,10 +87,10 @@ func EnsureExcluded(path string) (Excluded, bool, error) {
 				data = append(data, '\n')
 			}
 			data = append(data, line+"\n"...)
-			if err := os.MkdirAll(filepath.Dir(res.ExcludeFile), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(res.ExcludeFile), 0o755); err != nil { //nolint:gosec // G301: .git/info, git's own default mode
 				return res, false, err
 			}
-			if err := os.WriteFile(res.ExcludeFile, data, 0o644); err != nil {
+			if err := os.WriteFile(res.ExcludeFile, data, 0o644); err != nil { //nolint:gosec // G306: git's default mode for info/exclude; holds no secrets
 				return res, false, err
 			}
 			changed = true

@@ -47,7 +47,7 @@ func EnsureGitignored(projectDir, relPath string) (changed bool, err error) {
 			data = append(data, '\n')
 		}
 		data = append(data, "/"+relPath+"\n"...)
-		if err := os.WriteFile(gi, data, 0o644); err != nil {
+		if err := os.WriteFile(gi, data, 0o644); err != nil { //nolint:gosec // G306: a .gitignore is meant to be readable and committed; holds no secrets
 			return false, err
 		}
 		changed = true
@@ -79,7 +79,7 @@ func gitOutput(projectDir string, args ...string) (stdout string, code int, skip
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, git, append([]string{"-C", projectDir}, args...)...)
+	cmd := exec.CommandContext(ctx, git, append([]string{"-C", projectDir}, args...)...) //nolint:gosec // G204: git from PATH with keyhole's own arguments, run as argv without a shell
 	for _, kv := range os.Environ() {
 		if !isRepoEnv(kv) && !isLocaleEnv(kv) && !isPathspecEnv(kv) {
 			cmd.Env = append(cmd.Env, kv)

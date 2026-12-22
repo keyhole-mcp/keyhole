@@ -16,7 +16,7 @@ const osascriptPath = "/usr/bin/osascript"
 
 // osascriptCommand builds the alert command for d.
 func osascriptCommand(ctx context.Context, d Dialog) *exec.Cmd {
-	return exec.CommandContext(ctx, osascriptPath, osascriptArgs(d)...)
+	return exec.CommandContext(ctx, osascriptPath, osascriptArgs(d)...) //nolint:gosec // G204: fixed absolute path; the texts are argv, never script source
 }
 
 // newOsascript is osascriptCommand; tests replace it.

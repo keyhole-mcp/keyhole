@@ -46,7 +46,7 @@ func Install(exe string, opts Options) error {
 		return err
 	}
 	log, _ := logPath()
-	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil { //nolint:gosec // G301: ~/Library/Logs, a standard user directory
 		return err
 	}
 	return installLaunchd(os.Getuid(), path, content, opts)

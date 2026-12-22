@@ -102,7 +102,7 @@ func TestDesktopPromptLogNamesOpEnvScheme(t *testing.T) {
 
 func TestDesktopPromptNotLoggedDuringDenialCooldown(t *testing.T) {
 	var fail atomic.Pointer[error]
-	deny := error(errors.New(sdkDenial))
+	deny := errors.New(sdkDenial)
 	fail.Store(&deny)
 	l, h, n := promptLazy("desktop", &fail)
 	clk := &testClock{t: time.Unix(1_000_000, 0)}
