@@ -97,8 +97,8 @@ jobs:
           version: v2.16.0
           install-mode: goinstall
       # The action lints only the host's files. Linting the macOS files here
-      # catches darwin-only findings on draft pull requests too, before the
-      # macOS legs run.
+      # too reports darwin-only findings without waiting for a macOS runner,
+      # which can take long to get (ADR 0028).
       - name: lint (macOS files)
         if: runner.os == 'Linux'
         run: GOOS=darwin golangci-lint run
