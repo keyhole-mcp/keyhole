@@ -17,4 +17,4 @@ This amends 0005's "rendered without markup".
 
 ## Consequences
 
-The gate now depends on the escaping being complete: a value that reached a renderer unescaped could restyle or hide a warning. Tests feed markup and entity payloads through every field of every renderer and require them to appear escaped, with every warning after the rows. A new field, renderer or dialog tool needs the same tests. kdialog has no option for a default button, so its default is whatever KDE picks.
+The gate now depends on the escaping being complete: a value that reached a renderer unescaped could restyle or hide a warning. Tests feed markup and entity payloads through every field of every renderer and require them to appear escaped, with every warning after the rows (before them in the macOS text view, where no value can start a line). A new field, renderer or dialog tool needs the same tests. kdialog has no option for a default button, so its default is whatever KDE picks.

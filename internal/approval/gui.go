@@ -26,7 +26,7 @@ func kdialogArgs(d Dialog) []string {
 // value cannot wrap into what looks like a row. Text runs left to right and
 // left aligned, so a line starting with a right-to-left value is not pushed
 // to the far right of the unbounded text container. Deny is the first
-// button, so Return picks it. Allow prints
+// button, so it is the default. Allow prints
 // "button returned:Allow"; Deny raises -128 like display dialog. The text is
 // only ever argv, never part of this source.
 const alertScript = `use framework "AppKit"

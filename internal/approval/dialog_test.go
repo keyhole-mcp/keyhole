@@ -162,3 +162,20 @@ func TestQtKeepsSignificantSpaces(t *testing.T) {
 		}
 	}
 }
+
+// An argument that cleans to nothing (empty, or only invisible runes) still
+// shows, as "", so the Args row cannot vanish.
+func TestEmptyValuesStayVisible(t *testing.T) {
+	for _, args := range [][]string{{""}, {"\u200b"}, {"-y", "\u200b\u200b"}} {
+		d := Request{ProjectDir: "/p", Server: "s", Command: "c", Args: args}.Dialog()
+		var got []string
+		for _, r := range d.Rows {
+			if r.Label == "Args" {
+				got = r.Values
+			}
+		}
+		if len(got) != len(args) || got[len(got)-1] != `""` {
+			t.Errorf("args %q: Args row %q", args, got)
+		}
+	}
+}

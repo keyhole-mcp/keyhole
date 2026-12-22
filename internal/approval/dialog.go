@@ -15,8 +15,9 @@ type Row struct {
 
 // Dialog is the approval prompt as a headline, label/value rows and
 // warnings. Request.Dialog cleans every dynamic part once; renderers
-// (Plain, Pango, Qt) only escape for their output format. Warnings always
-// come after the rows.
+// (Plain, Pango, Qt, macDetails) only escape or lay out for their format.
+// Warnings follow the rows, except in macDetails, which puts them first so
+// they show without scrolling.
 type Dialog struct {
 	Headline string
 	Rows     []Row
@@ -49,6 +50,7 @@ func (b *builder) row(label string, values ...string) {
 }
 
 // list cleans items, keeping at most maxListLines and a "… (+N more)" line.
+// An item that cleans to nothing shows as "".
 func (b *builder) list(items []string) []string {
 	var out []string
 	for i, it := range items {
@@ -57,7 +59,11 @@ func (b *builder) list(items []string) []string {
 			out = append(out, fmt.Sprintf("… (+%d more)", len(items)-maxListLines))
 			break
 		}
-		out = append(out, b.clean(it))
+		v := b.clean(it)
+		if v == "" {
+			v = `""` // empty, or only invisible runes: still shown
+		}
+		out = append(out, v)
 	}
 	return out
 }
