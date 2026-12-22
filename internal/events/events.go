@@ -167,7 +167,7 @@ func (r *Recorder) Report(k Kind, s Source) {
 		return
 	}
 	select {
-	case r.queue <- note{summary, body, Critical(k)}:
+	case r.queue <- note{summary, body, Critical(k, s)}:
 		r.notified[kk] = now
 	default: // queue full: the event stays listed
 	}
@@ -190,8 +190,13 @@ func logsItself(k Kind) bool {
 	return k == RedirectRefused || k == DataplaneForbidden || k == DataplaneBadToken
 }
 
-// Critical reports whether k is shown as a critical notification.
-func Critical(k Kind) bool {
+// Critical reports whether the event is shown as a critical notification.
+// A root peer on the control socket is not: it is most often the user's
+// own sudo.
+func Critical(k Kind, s Source) bool {
+	if k == ControlOtherUser && s.Detail == "0" {
+		return false
+	}
 	return k == ControlOtherUser || k == ControlPeerUnknown || k == DataplaneForbidden
 }
 

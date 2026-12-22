@@ -347,7 +347,7 @@ The server's `instructions` (`builtin.Instructions`, in the initialize result, w
 - A desktop notification is shown at most once per kind, profile and server per 10 minutes, and `auto_denied` once per profile and server per daemon run. Notifications go through a 16-entry queue to one sender goroutine with a 5 s timeout, so `Report` never blocks. When the queue is full, the notification is dropped and the event stays listed. A failing notifier is logged at debug level once per streak of failures.
 - Control-socket and auto-deny events are already logged where they happen. For the other kinds, the recorder writes one `security event` warning per key per 10 minutes.
 - `internal/notify`:
-  - Linux calls `org.freedesktop.Notifications.Notify` (app `keyhole`, icon `dialog-warning`, urgency critical for the control-socket and `dataplane_forbidden` events, normal otherwise, body markup-escaped). It uses a fresh `godbus` connection to the daemon's own `DBUS_SESSION_BUS_ADDRESS`, never one taken from the systemd user manager.
+  - Linux calls `org.freedesktop.Notifications.Notify` (app `keyhole`, icon `dialog-warning`, urgency critical for the control-socket and `dataplane_forbidden` events, normal otherwise and for a root peer, which is most often the user's own `sudo` and gets its own text, body markup-escaped). It uses a fresh `godbus` connection to the daemon's own `DBUS_SESSION_BUS_ADDRESS`, never one taken from the systemd user manager.
   - macOS runs `/usr/bin/osascript` with `display notification` and the texts as argv.
   - With `[notifications] desktop = false`, no notifier is used.
 

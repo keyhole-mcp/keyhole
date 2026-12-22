@@ -299,7 +299,8 @@ func TestTextCopy(t *testing.T) {
 		{AutoDenied, Source{Server: "playwright", Project: proj, Detail: "3"}, "playwright still trying to start", "Denied 3 times in demo. Likely your agent reconnecting; remove it from keyhole.json if unwanted."},
 		{RedirectRefused, Source{Server: "api", Project: proj}, "Blocked redirect from api", "It redirected to another site; headers not sent. If it moved, update its URL."},
 		{DataplaneForbidden, Source{}, "Blocked a web page", "A request with a foreign Host or Origin was refused."},
-		{DataplaneBadToken, Source{Server: "api", Project: proj}, "Wrong token for api", "In demo. Re-applied it? Restart your agent."},
+		{DataplaneBadToken, Source{Server: "api", Project: proj}, "Wrong token for api", "In demo. Removed and re-applied it? Restart your agent."},
+		{ControlOtherUser, Source{Detail: "0"}, "Blocked root", "root tried keyhole's control socket. Ran keyhole with sudo? Run it without."},
 	}
 	for _, tt := range tests {
 		s, b := Text(tt.k, tt.s)
@@ -320,9 +321,13 @@ func TestCritical(t *testing.T) {
 		ControlOtherUser: true, ControlPeerUnknown: true, DataplaneForbidden: true,
 		AutoDenied: false, RedirectRefused: false, DataplaneBadToken: false,
 	} {
-		if Critical(k) != want {
+		if Critical(k, Source{Detail: "1001"}) != want {
 			t.Errorf("Critical(%s) = %v", k, !want)
 		}
+	}
+	// root is most often the user's own sudo: not an alarm.
+	if Critical(ControlOtherUser, Source{Detail: "0"}) {
+		t.Error("a root peer is critical")
 	}
 }
 

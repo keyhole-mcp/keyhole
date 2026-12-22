@@ -451,6 +451,7 @@ The daemon shows a desktop notification when something looks like an attack on k
 | Notification | What happened |
 | --- | --- |
 | Blocked another user | A process of another user tried the control socket. |
+| Blocked root | A root process tried the control socket, most often keyhole run with `sudo`. Run it without. |
 | Blocked unknown connection | keyhole could not tell who connected to the control socket. |
 | Blocked a web page | A request with a foreign Host or Origin reached a local endpoint: a web page may be trying to reach keyhole. |
 | Wrong token for &lt;server&gt; | A local program used a wrong endpoint token. After `remove` and `apply`, restart your agent so it reads the new config. |
