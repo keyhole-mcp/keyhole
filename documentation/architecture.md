@@ -343,11 +343,13 @@ The server's `instructions` (`builtin.Instructions`, in the initialize result, w
   - `upstream` (`Handlers.RedirectRefused`, through `backend`): a refused cross-origin redirect (`redirect_refused`).
   - `backend.Manager.Acquire`: a start refused with `ErrAutoDenied` (`auto_denied`). `keyhole apply` does not report it.
 - Events carry the kind, profile, server, project and a short summary and body (`events.Text`), never a secret value, token, header value or URL.
-- Repeats of the same kind, profile and server merge into one entry with a count and get a new, higher ID. `Ack(upTo)` therefore keeps a repeat that arrived after `keyhole status` printed. At most 100 entries are kept; the oldest are dropped and counted. The list is memory-only.
+- Repeats of the same kind, profile and server (for `control_other_user`, the same uid) merge into one entry with a count and get a new, higher ID. `Ack(upTo)` therefore keeps a repeat that arrived after `keyhole status` printed. At most 100 entries are kept; the oldest are dropped and counted. The list is memory-only.
 - A desktop notification is shown at most once per kind, profile and server per 10 minutes, and `auto_denied` once per profile and server per daemon run. Notifications go through a 16-entry queue to one sender goroutine with a 5 s timeout, so `Report` never blocks. When the queue is full, the notification is dropped and the event stays listed. A failing notifier is logged at debug level once per streak of failures.
 - Control-socket and auto-deny events are already logged where they happen. For the other kinds, the recorder writes one `security event` warning per key per 10 minutes.
 - `internal/notify`:
-  - Linux calls `org.freedesktop.Notifications.Notify` (app `keyhole`, icon `dialog-warning`, urgency critical for the control-socket and `dataplane_forbidden` events, normal otherwise and for a root peer, which is most often the user's own `sudo` and gets its own text, body markup-escaped). It uses a fresh `godbus` connection to the daemon's own `DBUS_SESSION_BUS_ADDRESS`, never one taken from the systemd user manager.
+  - Linux calls `org.freedesktop.Notifications.Notify` with app `keyhole` and icon `dialog-warning`. It uses a fresh `godbus` connection to the daemon's own `DBUS_SESSION_BUS_ADDRESS`, never one taken from the systemd user manager.
+  - Urgency is critical for the control-socket and `dataplane_forbidden` events, except a root peer (most often the user's own `sudo`, with its own text). It is normal for the others.
+  - The body is escaped when the server lists the `body-markup` capability, or when its capabilities cannot be read. Otherwise it is sent as is, since a server that does not render markup would show the escapes.
   - macOS runs `/usr/bin/osascript` with `display notification` and the texts as argv.
   - With `[notifications] desktop = false`, no notifier is used.
 
@@ -445,7 +447,6 @@ flowchart TB
 A determined same-UID, unsandboxed attacker can defeat any user-space daemon. In particular:
 
 - **Security events.** Notifications and the `keyhole status` list report attacks from other users, web pages and remote servers. A process of the same user can acknowledge events through the control socket, so the list is not evidence against it.
-
 - **Keyring items.** The keyring provider protects files and git, but not against an unsandboxed agent. Keyring items carry no per-app access control on either platform: the Secret Service API has none, and on macOS go-keyring writes and reads Keychain items by running `/usr/bin/security`, so the item's access list trusts that tool rather than keyhole, and any same-user process can read the item with `security find-generic-password` without a prompt. This includes a 1Password service-account token stored there, which gives its holder the service account's vault access without any prompt.
 - **Backend environments** are readable through `/proc/<pid>/environ`. Backends are not hardened.
 - **The control socket.** The peer-uid check limits it to the daemon's user, not to a trusted process of that user.

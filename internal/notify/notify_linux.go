@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -46,9 +47,13 @@ func (n dbusNotifier) Notify(ctx context.Context, summary, body string, critical
 	if critical {
 		u = urgencyCritical
 	}
-	call := conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(ctx,
+	obj := conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
+	if rendersMarkup(ctx, obj) {
+		body = escapeMarkup(body)
+	}
+	call := obj.CallWithContext(ctx,
 		"org.freedesktop.Notifications.Notify", 0,
-		"keyhole", uint32(0), "dialog-warning", summary, escapeMarkup(body), []string{},
+		"keyhole", uint32(0), "dialog-warning", summary, body, []string{},
 		map[string]dbus.Variant{"urgency": dbus.MakeVariant(u)}, int32(-1))
 	if call.Err != nil {
 		return fmt.Errorf("notify: %w", call.Err)
@@ -56,9 +61,20 @@ func (n dbusNotifier) Notify(ctx context.Context, summary, body string, critical
 	return nil
 }
 
-// escapeMarkup escapes the body for servers with the body-markup
-// capability, which render a subset of HTML; others show it literally,
-// where the escapes are harmless.
+// rendersMarkup reports whether the notification server may render markup
+// in the body: true when it lists body-markup, and when its capabilities
+// cannot be read, since an escape shown literally is harmless and markup
+// rendered by mistake is not.
+func rendersMarkup(ctx context.Context, obj dbus.BusObject) bool {
+	var caps []string
+	if err := obj.CallWithContext(ctx, "org.freedesktop.Notifications.GetCapabilities", 0).Store(&caps); err != nil {
+		return true
+	}
+	return slices.Contains(caps, "body-markup")
+}
+
+// escapeMarkup escapes the body for servers that render a subset of HTML in
+// it (the body-markup capability).
 func escapeMarkup(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }

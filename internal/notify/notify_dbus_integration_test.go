@@ -21,6 +21,11 @@ func privateBus(t *testing.T) string {
 	t.Helper()
 	bin, err := exec.LookPath("dbus-daemon")
 	if err != nil {
+		// In CI a skip would pass silently and hide that these tests never
+		// ran; locally, a machine without D-Bus may skip them.
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal("dbus-daemon not installed on the CI runner")
+		}
 		t.Skip("dbus-daemon not installed")
 	}
 	dir := t.TempDir()
@@ -64,6 +69,14 @@ type received struct {
 
 type fakeServer struct{ got chan received }
 
+// capsServer is fakeServer with GetCapabilities.
+type capsServer struct {
+	fakeServer
+	caps []string
+}
+
+func (c capsServer) GetCapabilities() ([]string, *dbus.Error) { return c.caps, nil }
+
 func (f fakeServer) Notify(app string, _ uint32, icon, summary, body string, _ []string, hints map[string]dbus.Variant, _ int32) (uint32, *dbus.Error) {
 	var u byte
 	if v, ok := hints["urgency"]; ok {
@@ -73,7 +86,19 @@ func (f fakeServer) Notify(app string, _ uint32, icon, summary, body string, _ [
 	return 1, nil
 }
 
+// serveFake serves a notification server without GetCapabilities.
 func serveFake(t *testing.T, addr string) chan received {
+	t.Helper()
+	return serve(t, addr, nil)
+}
+
+// serveCaps serves one whose GetCapabilities returns caps.
+func serveCaps(t *testing.T, addr string, caps ...string) chan received {
+	t.Helper()
+	return serve(t, addr, caps)
+}
+
+func serve(t *testing.T, addr string, caps []string) chan received {
 	t.Helper()
 	conn, err := dbus.Connect(addr)
 	if err != nil {
@@ -81,7 +106,11 @@ func serveFake(t *testing.T, addr string) chan received {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	f := fakeServer{got: make(chan received, 4)}
-	if err := conn.Export(f, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+	var obj any = f
+	if caps != nil {
+		obj = capsServer{f, caps}
+	}
+	if err := conn.Export(obj, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
 		t.Fatal(err)
 	}
 	reply, err := conn.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue)
@@ -100,7 +129,7 @@ func notifyOn(t *testing.T, addr, summary, body string, critical bool) error {
 
 func TestNotifyCallsFreedesktop(t *testing.T) {
 	addr := privateBus(t)
-	got := serveFake(t, addr)
+	got := serveCaps(t, addr, "body", "body-markup")
 	if err := notifyOn(t, addr, "Blocked a web page", "x<y>", true); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +148,7 @@ func TestNotifyCallsFreedesktop(t *testing.T) {
 
 func TestNotifyEscapesBody(t *testing.T) {
 	addr := privateBus(t)
-	got := serveFake(t, addr)
+	got := serveCaps(t, addr, "body", "body-markup")
 	if err := notifyOn(t, addr, "s", `<a href="x">&`, false); err != nil {
 		t.Fatal(err)
 	}
@@ -136,5 +165,31 @@ func TestNotifyNoServer(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("Notify took %v", d)
+	}
+}
+
+// A server without body-markup shows the body literally: escaping it would
+// show "&amp;" instead of "&".
+func TestNotifyPlainServerGetsRawBody(t *testing.T) {
+	addr := privateBus(t)
+	got := serveCaps(t, addr, "body")
+	if err := notifyOn(t, addr, "s", "R&D <x>", false); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-got; r.body != "R&D <x>" {
+		t.Errorf("body = %q, want it unescaped", r.body)
+	}
+}
+
+// When the capabilities cannot be read, the body is escaped: an escape shown
+// literally is harmless, markup rendered by mistake is not.
+func TestNotifyEscapesWhenCapabilitiesUnknown(t *testing.T) {
+	addr := privateBus(t)
+	got := serveFake(t, addr)
+	if err := notifyOn(t, addr, "s", "R&D", false); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-got; r.body != "R&amp;D" {
+		t.Errorf("body = %q, want it escaped", r.body)
 	}
 }

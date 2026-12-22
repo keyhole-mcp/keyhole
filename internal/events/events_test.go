@@ -359,3 +359,39 @@ func TestRecorderRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestFloodOneKeyOneNotificationOneLogLine(t *testing.T) {
+	f := newFake()
+	var buf syncBuf
+	r, _ := newTestRecorder(t, f, slog.New(slog.NewTextHandler(&buf, nil)))
+	start := time.Now()
+	for range 10000 {
+		r.Report(DataplaneBadToken, Source{Profile: "p", Server: "s"})
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("10000 reports took %v", d)
+	}
+	evs, _ := r.List()
+	if len(evs) != 1 || evs[0].Count != 10000 {
+		t.Fatalf("events %+v, want one with Count 10000", evs)
+	}
+	f.expectCalls(t, 1)
+	if n := strings.Count(buf.String(), "security event"); n != 1 {
+		t.Fatalf("log lines = %d, want 1", n)
+	}
+}
+
+func TestOtherUserEntriesPerUID(t *testing.T) {
+	f := newFake()
+	r, _ := newTestRecorder(t, f, nil)
+	r.Report(ControlOtherUser, Source{Detail: "0"})
+	r.Report(ControlOtherUser, Source{Detail: "1001"})
+	evs, _ := r.List()
+	if len(evs) != 2 || evs[0].Summary != "Blocked root" || evs[1].Summary != "Blocked another user" {
+		t.Fatalf("events %+v, want one per uid", evs)
+	}
+	got := f.expectCalls(t, 2)
+	if got[0].critical || !got[1].critical {
+		t.Errorf("critical = %v/%v, want root normal and uid 1001 critical", got[0].critical, got[1].critical)
+	}
+}

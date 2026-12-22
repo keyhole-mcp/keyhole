@@ -59,6 +59,8 @@ type Event struct {
 	First   time.Time `json:"first"`
 	Last    time.Time `json:"last"`
 	Count   int       `json:"count"`
+
+	key key // the merge key; not part of the API
 }
 
 // Notifier shows a desktop notification.
@@ -76,6 +78,18 @@ type Options struct {
 type key struct {
 	kind            Kind
 	profile, server string
+	// uid separates control_other_user entries: root (usually the user's
+	// own sudo) and another user are different events.
+	uid string
+}
+
+// keyOf returns the merge and rate-limit key of an event.
+func keyOf(k Kind, s Source) key {
+	kk := key{kind: k, profile: s.Profile, server: s.Server}
+	if k == ControlOtherUser {
+		kk.uid = s.Detail
+	}
+	return kk
 }
 
 type note struct {
@@ -127,7 +141,7 @@ func NewRecorder(o Options) *Recorder {
 // kinds that have no log line of their own.
 func (r *Recorder) Report(k Kind, s Source) {
 	now := r.now()
-	kk := key{k, s.Profile, s.Server}
+	kk := keyOf(k, s)
 	summary, body := Text(k, s)
 
 	r.mu.Lock()
@@ -143,13 +157,13 @@ func (r *Recorder) Report(k Kind, s Source) {
 		r.list = append(slices.Delete(r.list, i, i+1), e)
 	} else {
 		e := &Event{ID: r.nextID, Kind: k, Profile: s.Profile, Server: s.Server, Project: s.Project,
-			Summary: summary, Body: body, First: now, Last: now, Count: 1}
+			Summary: summary, Body: body, First: now, Last: now, Count: 1, key: kk}
 		r.list = append(r.list, e)
 		r.byKey[kk] = e
 		if len(r.list) > maxEvents {
 			old := r.list[0]
 			r.list = slices.Delete(r.list, 0, 1)
-			delete(r.byKey, key{old.Kind, old.Profile, old.Server})
+			delete(r.byKey, old.key)
 			r.dropped++
 		}
 	}
@@ -220,7 +234,7 @@ func (r *Recorder) Ack(upTo uint64) {
 		if e.ID > upTo {
 			return false
 		}
-		delete(r.byKey, key{e.Kind, e.Profile, e.Server})
+		delete(r.byKey, e.key)
 		return true
 	})
 	r.dropped = 0
