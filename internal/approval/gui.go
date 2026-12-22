@@ -36,9 +36,9 @@ on run argv
 	set n to count paragraphs of details
 	if n > 28 then set n to 28
 	set h to n * 15 + 12
-	set app to current application's NSApplication's sharedApplication()
-	app's setActivationPolicy:(current application's NSApplicationActivationPolicyAccessory)
-	app's activateIgnoringOtherApps:true
+	set nsApp to current application's NSApplication's sharedApplication()
+	nsApp's setActivationPolicy:(current application's NSApplicationActivationPolicyAccessory)
+	nsApp's activateIgnoringOtherApps:true
 	set alert to current application's NSAlert's alloc()'s init()
 	alert's setAlertStyle:(current application's NSAlertStyleWarning)
 	alert's setMessageText:(item 1 of argv)

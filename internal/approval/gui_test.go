@@ -42,6 +42,11 @@ func TestOsascriptAlertArgs(t *testing.T) {
 			t.Errorf("alert script lacks %q", want)
 		}
 	}
+	// "app" abbreviates "application" in AppleScript, so "set app to"
+	// does not compile (-10003, found on a macOS runner).
+	if strings.Contains(alertScript, "set app ") || strings.Contains(alertScript, "app's ") {
+		t.Error("alert script uses the reserved word app as a variable")
+	}
 	if strings.Contains(alertScript, "display alert") || strings.Contains(alertScript, "display dialog") {
 		t.Error("alert script still uses a wrapping dialog")
 	}
