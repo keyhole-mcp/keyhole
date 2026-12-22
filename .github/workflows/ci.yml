@@ -104,10 +104,38 @@ jobs:
         run: sh scripts/test-hooks.sh
       - name: license script tests
         run: sh scripts/test-licenses.sh
+      - name: archive check script tests
+        run: sh scripts/test-check-archive.sh
+      - name: re-run script tests
+        timeout-minutes: 5
+        run: |
+          sh scripts/test-rerun-decision.sh
+          sh scripts/test-rerun-no-runner.sh
+      # The darwin release build runs here rather than in release-build, so
+      # a run needs one macOS runner instead of three (ADR 0028). Both
+      # targets build on the arm64 runner, as in release.yml; amd64 is a
+      # CGO cross-build.
+      - name: release build (darwin arm64 and amd64)
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -eu
+          sh scripts/build-release.sh 0.0.0-ci darwin arm64
+          CC="clang -arch x86_64" CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" \
+            sh scripts/build-release.sh 0.0.0-ci darwin amd64
+      - name: check the darwin archives
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          for arch in arm64 amd64; do
+            sh scripts/check-archive.sh 0.0.0-ci darwin "$arch"
+          done
 
-  # The release build on the same four runner/target legs as release.yml,
+  # The Linux release build on the same runner/target legs as release.yml,
   # with a snapshot version and no upload, so runner availability and the
-  # darwin/amd64 CGO cross-build are exercised before any release.
+  # packages are exercised before any release. The darwin targets build in
+  # the macOS test job.
   release-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -116,8 +144,6 @@ jobs:
         include:
           - { runner: ubuntu-latest, os: linux, arch: amd64 }
           - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
-          - { runner: macos-latest, os: darwin, arch: arm64 }
-          - { runner: macos-latest, os: darwin, arch: amd64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,21 +154,10 @@ jobs:
       - name: Build and package
         env:
           CGO_ENABLED: "1"
-        run: |
-          if [ "${{ matrix.os }}-${{ matrix.arch }}" = darwin-amd64 ]; then
-            export CC="clang -arch x86_64"
-            export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
-          fi
-          sh scripts/build-release.sh 0.0.0-ci "${{ matrix.os }}" "${{ matrix.arch }}"
+        run: sh scripts/build-release.sh 0.0.0-ci "${{ matrix.os }}" "${{ matrix.arch }}"
       - name: Check the archive
-        run: |
-          name=keyhole_0.0.0-ci_${{ matrix.os }}_${{ matrix.arch }}
-          for f in keyhole README.md LICENSE THIRD_PARTY_LICENSES; do
-            tar -tzf "$name.tar.gz" | grep -qx "./$f"
-          done
-          test -s "$name.tar.gz.sha256"
+        run: sh scripts/check-archive.sh 0.0.0-ci "${{ matrix.os }}" "${{ matrix.arch }}"
       - name: Check the packages
-        if: matrix.os == 'linux'
         run: sh scripts/check-packages.sh 0.0.0-ci "${{ matrix.arch }}"
 
   links:

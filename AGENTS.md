@@ -62,10 +62,10 @@ documentation/      architecture.md and adr/
 vendor/             vendored Go dependencies (generated, never hand-edited)
 release/            semantic-release config and lockfile-pinned Node tooling (release workflow only)
 packaging/          nfpm.yaml: .deb and .rpm package description (ADR 0023)
-scripts/            test-hooks.sh, build-release.sh (release build + package), check-packages.sh, third-party-licenses.sh (THIRD_PARTY_LICENSES from vendor/), test-licenses.sh
+scripts/            test-hooks.sh, build-release.sh (release build + package), check-packages.sh, third-party-licenses.sh (THIRD_PARTY_LICENSES from vendor/), test-licenses.sh, check-archive.sh (checks a release archive), test-check-archive.sh, rerun-no-runner.sh with unsuccessful-jobs.sh and rerun-decision.sh (re-runs jobs GitHub cancelled for lack of a runner), test-rerun-decision.sh, test-rerun-no-runner.sh
 .githooks/          commit-msg, pre-commit (POSIX sh)
 .github/            dependabot.yml, dependency-review-config.yml (vulnerability and license allowlist)
-.github/workflows/  ci.yml, release.yml, vulncheck.yml, dependency-review.yml, scorecard.yml
+.github/workflows/  ci.yml, release.yml, vulncheck.yml, dependency-review.yml, scorecard.yml, rerun-no-runner.yml
 .claude/agents/     reviewer.md: Claude Code read-only reviewer subagent (see Review process)
 .claude/worktrees/  agent worktrees, one per task (gitignored; see Worktrees)
 ```
@@ -84,6 +84,8 @@ Update this section whenever a package or directory is added or removed.
 - `make fmt`: gofmt the tree (excluding `vendor/`).
 - `make hooks-test`: test the commit-msg hook.
 - `make licenses-test`: test `scripts/third-party-licenses.sh`.
+- `make archive-test`: test `scripts/check-archive.sh`.
+- `make rerun-test`: test `scripts/rerun-decision.sh` and `scripts/rerun-no-runner.sh` (needs `jq`).
 - `make release-snapshot`: build and package a host-platform release archive (`scripts/build-release.sh`); on Linux also the `.deb` and `.rpm`.
 - `make packages-test`: Linux only. Build the snapshot `.deb` and `.rpm` for the host architecture and check them with `scripts/check-packages.sh` (needs `objdump`, `rpm`, `rpm2cpio`, `cpio`, and `dpkg-deb` or `ar`).
 
@@ -161,7 +163,7 @@ Update this section whenever a package or directory is added or removed.
 - Workflow-level `permissions` are `contents: read` or `{}`; each job that writes asks for its own write permissions. A workflow started by `workflow_run` never checks out a ref or SHA taken from the triggering run (`github.event.workflow_run.*`); the release workflow checks out `main` at `github.sha` (its tip when CI finished) and releases only when that is the commit CI passed; semantic-release refuses if `main` moves later. OpenSSF Scorecard flags both patterns (Token-Permissions, Dangerous-Workflow).
 - When bumping an action across a major version, read its release notes for breaking changes and update the inputs in the same commit.
 - Rulesets (Settings → Rules): `main` takes changes only through pull requests, merged as merge commits with every conversation resolved, and blocks force pushes and deletion. Its required checks are `ci-ok`, `govulncheck` and `dependency-review`, and the branch must be up to date with `main` before merging: after another pull request merges, rebase onto `origin/main` and let CI run again. `ci-ok`, the last job in `ci.yml`, fails when any other CI job failed or was cancelled, because the matrix jobs report under other names when they are skipped. A new job in `ci.yml` goes into `ci-ok`'s `needs`, and a new workflow that must gate merging goes into the ruleset. A second ruleset blocks deleting or moving `v*` tags; semantic-release still creates them.
-- Workflows besides CI and release: `vulncheck.yml` runs govulncheck on pull requests, pushes to `main` and weekly; `dependency-review.yml` checks the dependencies a pull request adds or updates for vulnerabilities and licenses; `scorecard.yml` runs OpenSSF Scorecard on `main` and weekly and publishes its results (the README badge). `scorecard.yml` must keep to the Scorecard API's rules, or its results are rejected: no top-level `env` or `defaults`, no workflow-level write permissions, `id-token: write` only in the analysis job, and in that job only `actions/checkout`, `actions/upload-artifact`, `github/codeql-action/upload-sarif` and `ossf/scorecard-action`. Dependency review and Scorecard skip themselves while the repository is private.
+- Workflows besides CI and release: `vulncheck.yml` runs govulncheck on pull requests, pushes to `main` and weekly; `dependency-review.yml` checks the dependencies a pull request adds or updates for vulnerabilities and licenses; `scorecard.yml` runs OpenSSF Scorecard on `main` and weekly and publishes its results (the README badge); `rerun-no-runner.yml` re-runs the failed jobs of a CI or Release run when GitHub cancelled some of them because no runner picked them up and nothing else failed, waits for each new attempt, and stops after three re-runs (ADR 0028). `scorecard.yml` must keep to the Scorecard API's rules, or its results are rejected: no top-level `env` or `defaults`, no workflow-level write permissions, `id-token: write` only in the analysis job, and in that job only `actions/checkout`, `actions/upload-artifact`, `github/codeql-action/upload-sarif` and `ossf/scorecard-action`. Dependency review and Scorecard skip themselves while the repository is private.
 - The release build attests build provenance for each tarball and package with `actions/attest` (ADR 0024), which needs the job's `id-token` and `attestations` write permissions.
 
 ## Review process
@@ -184,7 +186,7 @@ In Claude Code the independent reviewer is the `reviewer` subagent (`.claude/age
 6. **Before marking ready,** one whole-branch review covers every commit the pull request adds, with the earlier findings at hand. Merging can trigger a release, so this review also confirms the release workflow is ready.
 7. **Marking ready.** The author marks the pull request ready (`gh pr ready`) without asking the operator once all of these hold, and then tells the operator it is ready to merge. Only the operator merges.
    - The reviews cover the pull request's current head: the whole-branch review, plus a fix-round review of any commit pushed after it, with no open Critical or Important findings.
-   - CI passed on the head commit, including the checks the `main` ruleset requires (`ci-ok`, `govulncheck`, `dependency-review`); a required check its `if:` skipped counts as passed. A macOS job that GitHub cancelled because no runner picked it up ("not acquired by Runner") is re-run with `gh run rerun <run-id> --failed`; it counts neither as passed nor as a failure of the change.
+   - CI passed on the head commit, including the checks the `main` ruleset requires (`ci-ok`, `govulncheck`, `dependency-review`); a required check its `if:` skipped counts as passed. A job that GitHub cancelled because no runner picked it up ("not acquired by Runner") counts neither as passed nor as a failure of the change. `rerun-no-runner.yml` re-runs it up to three times, but not when another job of the run also failed; then, or when that workflow's run fails, re-run it with `gh run rerun <run-id> --failed`. Its run also fails when a re-run made CI on `main` pass but no Release run followed: the next CI run on `main` releases, or re-run that CI run by hand.
    - Every manual check that the change needs before a release (such as the Linux 1Password check under Testing rules) or that a review asked for is done and its result is in the pull request. The operator runs the checks that need a person.
    - The pull request description is up to date (step 8).
 
