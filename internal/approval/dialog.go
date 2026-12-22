@@ -2,6 +2,7 @@ package approval
 
 import (
 	"fmt"
+	"html"
 	"strings"
 )
 
@@ -166,6 +167,57 @@ func (d Dialog) Plain() string {
 		s.WriteString("\n⚠ " + w)
 	}
 	return s.String()
+}
+
+var pangoReplacer = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "'", "&#39;", `"`, "&quot;")
+
+// pangoEscape escapes s for Pango markup (zenity).
+func pangoEscape(s string) string { return pangoReplacer.Replace(s) }
+
+// Pango renders the dialog as Pango markup for zenity: a large bold
+// headline, monospace rows with bold labels, and bold warnings after the
+// rows. Every part is escaped; values never contain a newline (clean).
+func (d Dialog) Pango() string {
+	var s strings.Builder
+	s.WriteString(`<span size="x-large" weight="bold">` + pangoEscape(d.Headline) + "</span>\n")
+	indent := strings.Repeat(" ", labelWidth+1)
+	for _, r := range d.Rows {
+		for i, v := range r.Values {
+			if i == 0 {
+				fmt.Fprintf(&s, "\n<tt><b>%-*s</b> %s</tt>", labelWidth, pangoEscape(r.Label), pangoEscape(v))
+			} else {
+				s.WriteString("\n<tt>" + indent + pangoEscape(v) + "</tt>")
+			}
+		}
+	}
+	if len(d.Warnings) > 0 {
+		s.WriteString("\n")
+	}
+	for _, w := range d.Warnings {
+		s.WriteString("\n<b>⚠ " + pangoEscape(w) + "</b>")
+	}
+	return s.String()
+}
+
+// Qt renders the dialog as Qt rich text for kdialog: an h2 headline, a
+// table of bold labels and monospace values, and bold warning paragraphs
+// after the table. Every part is escaped with html.EscapeString.
+func (d Dialog) Qt() string {
+	var s strings.Builder
+	s.WriteString("<qt><h2>" + html.EscapeString(d.Headline) + `</h2><table cellspacing="2">`)
+	for _, r := range d.Rows {
+		vs := make([]string, len(r.Values))
+		for i, v := range r.Values {
+			vs[i] = html.EscapeString(v)
+		}
+		s.WriteString(`<tr><td style="padding-right:12px"><b>` + html.EscapeString(r.Label) + `</b></td><td><tt>` +
+			strings.Join(vs, "<br>") + "</tt></td></tr>")
+	}
+	s.WriteString("</table>")
+	for _, w := range d.Warnings {
+		s.WriteString("<p><b>⚠ " + html.EscapeString(w) + "</b></p>")
+	}
+	return s.String() + "</qt>"
 }
 
 func quote(s string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"` }
