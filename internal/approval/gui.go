@@ -35,7 +35,7 @@ on run argv
 	set details to item 2 of argv
 	set n to count paragraphs of details
 	if n > 28 then set n to 28
-	set h to n * 15 + 12
+	set h to n * 17 + 28
 	set nsApp to current application's NSApplication's sharedApplication()
 	nsApp's setActivationPolicy:(current application's NSApplicationActivationPolicyAccessory)
 	nsApp's activateIgnoringOtherApps:true
