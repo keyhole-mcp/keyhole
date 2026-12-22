@@ -20,17 +20,40 @@ func kdialogArgs(d Dialog) []string {
 	return []string{"--title", "keyhole", "--warningyesno", d.Qt(), "--yes-label", "Allow", "--no-label", "Deny"}
 }
 
-// osascriptArgs shows d as an alert: the headline in bold, the plain-text
-// rows and warnings under it. Both are argv items, never part of the script
-// source.
+// osascriptArgs shows d as an alert: the headline in bold, the rows and
+// warnings (alertDetails) under it. Both are argv items, never part of the
+// script source.
 func osascriptArgs(d Dialog) []string {
-	_, details, _ := strings.Cut(d.Plain(), "\n\n")
+	details := d.alertDetails()
 	return []string{
 		"-e", "on run argv",
 		"-e", `display alert (item 1 of argv) message (item 2 of argv) as warning buttons {"Deny","Allow"} default button "Deny" cancel button "Deny"`,
 		"-e", "end run",
 		"--", d.Headline, details,
 	}
+}
+
+// alertDetails renders the rows and warnings for a macOS alert, which uses a
+// proportional font and drops leading spaces: each row is "Label: value",
+// each further value "• value", so no value can pass for a row.
+func (d Dialog) alertDetails() string {
+	var lines []string
+	for _, r := range d.Rows {
+		for i, v := range r.Values {
+			if i == 0 {
+				lines = append(lines, r.Label+": "+v)
+			} else {
+				lines = append(lines, "• "+v)
+			}
+		}
+	}
+	if len(d.Warnings) > 0 {
+		lines = append(lines, "")
+	}
+	for _, w := range d.Warnings {
+		lines = append(lines, "⚠ "+w)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // parseOsascript interprets osascript output. Cancel (-128) means deny.

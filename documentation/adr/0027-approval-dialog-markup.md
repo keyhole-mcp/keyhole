@@ -9,8 +9,8 @@ Status: Accepted
 ## Decision
 
 - The dialog leads with a large bold question, `Allow "<server>" to start?` (`... with secrets?` when the server has references), then label/value rows with monospace values, then the warnings in bold, always after the rows. The buttons are Allow and Deny; Deny stays the default on zenity and macOS.
-- zenity shows Pango markup and kdialog Qt rich text. macOS shows `display alert` with the question as its headline and the plain-text details under it, both still passed only as argv.
-- Every dynamic part is cleaned exactly as 0005 says (printable runes only, values and lists truncated, a warning when anything is hidden), then escaped for the tool's format just before rendering: Pango escapes `& < > ' "`, Qt uses HTML escaping and keeps leading, trailing and repeated spaces as `&nbsp;`. Escaping happens only in the renderers, over every part, including fixed labels.
+- zenity shows Pango markup and kdialog Qt rich text. macOS shows `display alert` with the question as its headline and the details under it as `Label: value` lines, with further values as `• value`, because the alert drops leading spaces; both are still passed only as argv.
+- Every dynamic part is cleaned exactly as 0005 says (printable runes only, values and lists truncated, a warning when anything is hidden), then escaped for the tool's format just before rendering: Pango escapes `& < > ' "`, Qt uses HTML escaping and keeps leading, trailing and repeated spaces in values as `&nbsp;`. Escaping happens only in the renderers, over every part, including fixed labels.
 - On KDE (`XDG_CURRENT_DESKTOP` names `KDE`) kdialog is preferred to zenity when installed. Both come only from the root-owned lookup of 0005, so the order is not a trust decision.
 
 This amends 0005's "rendered without markup".

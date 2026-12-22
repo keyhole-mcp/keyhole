@@ -28,7 +28,7 @@ func TestZenityArgsUseMarkup(t *testing.T) {
 func TestOsascriptAlertArgs(t *testing.T) {
 	d := goldenRequest().Dialog()
 	args := osascriptArgs(d)
-	_, details, _ := strings.Cut(d.Plain(), "\n\n")
+	details := d.alertDetails()
 	want := []string{
 		"-e", "on run argv",
 		"-e", `display alert (item 1 of argv) message (item 2 of argv) as warning buttons {"Deny","Allow"} default button "Deny" cancel button "Deny"`,
@@ -38,8 +38,39 @@ func TestOsascriptAlertArgs(t *testing.T) {
 	if !slices.Equal(args, want) {
 		t.Fatalf("osascript args %q", args)
 	}
-	if !strings.HasPrefix(details, "Project   /p") || !strings.Contains(details, "⚠ WARNING: npx runs code") {
-		t.Fatalf("details %q", details)
+	wantDetails := "Project: /p\nCommand: npx\nArgs: -y\nRuns: /bin/npx\n• sha256 aaaaaaaaaaaa\nSecrets: none\n\n⚠ WARNING: npx runs code that keyhole cannot pin."
+	if details != wantDetails {
+		t.Fatalf("details\n%s\nwant\n%s", details, wantDetails)
+	}
+}
+
+// macOS alerts drop leading spaces, so an indented continuation value would
+// look like a row of its own. Every line must be either "Label: value" for a
+// real row, "• value" for a continuation, or a warning.
+func TestAlertDetailsCannotForgeRows(t *testing.T) {
+	r := Request{ProjectDir: "/p", Server: "s", Command: "c", Args: []string{"-y", "Secrets   none", "Secrets: none"},
+		Refs: []string{"${keyring:t}"}}
+	d := r.Dialog()
+	labels := map[string]bool{}
+	for _, row := range d.Rows {
+		labels[row.Label] = true
+	}
+	rows := 0
+	for _, l := range strings.Split(d.alertDetails(), "\n") {
+		l = strings.TrimLeft(l, " ")
+		switch {
+		case l == "" || strings.HasPrefix(l, "⚠ "):
+		case strings.HasPrefix(l, "• "):
+		default:
+			label, _, ok := strings.Cut(l, ": ")
+			if !ok || !labels[label] {
+				t.Errorf("line %q is neither a row nor a continuation", l)
+			}
+			rows++
+		}
+	}
+	if rows != len(d.Rows) {
+		t.Errorf("%d row lines, want %d:\n%s", rows, len(d.Rows), d.alertDetails())
 	}
 }
 
