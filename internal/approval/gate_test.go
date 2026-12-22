@@ -413,7 +413,8 @@ func TestCLIQueue(t *testing.T) {
 }
 
 func TestDialogTextInvisibleAndSeparators(t *testing.T) {
-	bad := []rune{0x2028, 0x2029, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800, 0x202E, 0x200B, 0x00A0, 0x0085}
+	bad := []rune{0x2028, 0x2029, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800, 0x202E, 0x200B, 0x00A0, 0x0085,
+		0x200E, 0x200F, 0x061C, 0x202A, 0x2066, 0x2067, 0x2069}
 	for _, c := range bad {
 		r := Request{ProjectDir: "/p" + string(c) + "q", Server: "s", Command: "c", Args: []string{"a" + string(c) + "FAKE"},
 			Refs: []string{"${keyring:t}"}, Env: []Binding{{"K", "v" + string(c) + "w", false}}}

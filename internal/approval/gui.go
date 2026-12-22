@@ -49,9 +49,9 @@ on run argv
 	tv's setEditable:false
 	tv's setSelectable:true
 	tv's setFont:(current application's NSFont's monospacedSystemFontOfSize:12 weight:0)
+	tv's setString:details
 	tv's setBaseWritingDirection:(current application's NSWritingDirectionLeftToRight)
 	tv's setAlignment:(current application's NSTextAlignmentLeft)
-	tv's setString:details
 	tv's setHorizontallyResizable:true
 	tv's setMaxSize:(current application's NSMakeSize(1.0E+7, 1.0E+7))
 	tv's textContainer()'s setWidthTracksTextView:false
