@@ -27,11 +27,16 @@ vet:
 	go vet ./...
 	go vet -tags integration,manual ./...
 
-# Fuzzes the reference parser beyond its seed inputs (FUZZTIME=60s by
-# default). A failing input is written to internal/subst/testdata/fuzz/.
+# Fuzzes the reference parser beyond its seed inputs, FUZZTIME (default 60s)
+# per target; go test -fuzz takes one target at a time. A failing input is
+# written to internal/subst/testdata/fuzz/<target>/; the inputs found so far
+# are kept in the Go build cache ($(go env GOCACHE)/fuzz).
 FUZZTIME ?= 60s
+FUZZ_TARGETS := FuzzExpand FuzzExpandPieces
 fuzz:
-	go test -run='^$$' -fuzz=FuzzExpand -fuzztime=$(FUZZTIME) ./internal/subst
+	for t in $(FUZZ_TARGETS); do \
+		go test -run='^$$' -fuzz="^$$t\$$" -fuzztime=$(FUZZTIME) ./internal/subst || exit 1; \
+	done
 
 # Lints the code built for Linux and for macOS, whatever the host: each run
 # sees only the files of its GOOS. Each OS is linted twice: without build
