@@ -6,7 +6,9 @@
 # Actions cache, so each run continues where the last one stopped. A cache
 # entry cannot be overwritten, so each run saves a new one and restores the
 # newest earlier one. GitHub evicts entries unused for 7 days; the three-day
-# schedule (at most 3 days apart, 1 day across a month end) stays inside that.
+# schedule (at most 3 days apart; less across some month ends) normally stays
+# inside that. If GitHub drops scheduled runs, the corpus may be evicted and
+# the next run starts again from the seed inputs.
 #
 # A failing input is uploaded as an artifact: commit it to
 # internal/subst/testdata/fuzz/<target>/ with the fix, so that plain

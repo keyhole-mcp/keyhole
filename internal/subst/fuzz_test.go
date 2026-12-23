@@ -9,9 +9,11 @@ import (
 )
 
 // marker is the value lookup returns for the n-th reference, followed by
-// fuzzer-chosen text. The NUL bytes keep it from appearing in a test input by
-// accident; inputs that contain one anyway are not checked for leaks.
-func marker(n int) string { return fmt.Sprintf("\x00SECRET%d\x00", n) }
+// fuzzer-chosen text. It is plain printable ASCII, so it reads the same in an
+// error whether the value was formatted with %s or %q; the closing '>' keeps
+// <SECRET1> from matching inside <SECRET10>. Inputs that contain a marker
+// themselves are not checked for leaks of it.
+func marker(n int) string { return fmt.Sprintf("<SECRET%d>", n) }
 
 var errLookup = errors.New("lookup failed")
 

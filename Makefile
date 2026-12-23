@@ -30,7 +30,7 @@ vet:
 # Fuzzes the reference parser beyond its seed inputs, FUZZTIME (default 60s)
 # per target; go test -fuzz takes one target at a time. A failing input is
 # written to internal/subst/testdata/fuzz/<target>/; the inputs found so far
-# are kept in the Go build cache ($$(go env GOCACHE)/fuzz).
+# are kept in the Go build cache ($(go env GOCACHE)/fuzz).
 FUZZTIME ?= 60s
 FUZZ_TARGETS := FuzzExpand FuzzExpandPieces
 fuzz:
