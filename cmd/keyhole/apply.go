@@ -31,7 +31,7 @@ func newApplyCmd() *cobra.Command {
 		},
 	}
 	cf.add(cmd, true)
-	cmd.Flags().StringVar(&hname, "harness", "claude-code", "harness to write: claude-code or codex")
+	cmd.Flags().StringVar(&hname, "harness", "claude-code", "harness to write: claude-code, codex or cursor")
 	cmd.Flags().StringVar(&in, "in", "", "spec file (default: <project>/keyhole.json; if that is missing, the project has no servers besides keyhole)")
 	cmd.Flags().StringVar(&out, "out", "", "harness config file to write (default: the harness's project file)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite entries not managed by keyhole")

@@ -1,5 +1,5 @@
 // Package harness writes keyhole endpoint entries into the project config of
-// an agent harness (Claude Code, Codex). The files contain only localhost URLs
+// an agent harness (Claude Code, Codex, Cursor). The files contain only localhost URLs
 // and the endpoint token, never password-manager secrets.
 package harness
 

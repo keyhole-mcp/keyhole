@@ -15,6 +15,7 @@ import (
 	// Register the harness emitters.
 	_ "github.com/keyhole-mcp/keyhole/internal/harness/claudecode"
 	_ "github.com/keyhole-mcp/keyhole/internal/harness/codex"
+	_ "github.com/keyhole-mcp/keyhole/internal/harness/cursor"
 )
 
 // defaultDirs resolves the platform directories; tests replace it.

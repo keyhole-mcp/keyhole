@@ -55,6 +55,7 @@ internal/daemon/    daemon.Run: wires everything, apply/remove/prune, lifecycle,
 internal/harness/   harness emitter interface, registry, gitignore helper
 internal/harness/claudecode/  Claude Code .mcp.json emitter
 internal/harness/codex/  Codex .codex/config.toml emitter
+internal/harness/cursor/  Cursor .cursor/mcp.json emitter
 internal/testserver/  MCP test server (main) and its constructor (server/), built by tests
 internal/testutil/  shared test helpers (BuildTestServer, Main, ShortTempDir)
 test/e2e/           end-to-end tests (build tag integration): real daemon + CLI + test server

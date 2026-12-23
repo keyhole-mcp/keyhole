@@ -187,6 +187,35 @@ func TestApplyCodexWritesConfigAndWarns(t *testing.T) {
 	}
 }
 
+func TestApplyAndRemoveCursor(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--harness", "cursor", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.project, ".cursor", "mcp.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"gh"`) {
+		t.Fatalf(".cursor/mcp.json has no gh: %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".mcp.json: %v", err)
+	}
+	if _, _, err := e.run("remove", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"gh"`) {
+		t.Fatalf(".cursor/mcp.json still has gh: %s", b)
+	}
+}
+
 func TestApplyForeignEntryExit1(t *testing.T) {
 	e := newCLIEnv(t)
 	e.startDaemon(true)

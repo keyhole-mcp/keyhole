@@ -45,7 +45,7 @@ type Server struct {
 // manages this project's MCP servers and how to change them.
 const Instructions = "This project's MCP servers are managed by keyhole. To add, change or remove an MCP server, " +
 	"call this server's bootstrap tool and edit keyhole.json in the project root, with secret references instead of values; " +
-	"then call validate, and the user runs keyhole apply. Never add servers to .mcp.json or .codex/config.toml and never run " +
+	"then call validate, and the user runs keyhole apply. Never add servers to .mcp.json, .codex/config.toml or .cursor/mcp.json and never run " +
 	"claude mcp add or codex mcp add: servers added that way bypass keyhole's approval and secret handling, and any " +
 	"secrets they need end up in plain text. keyhole apply writes only keyhole's own entries in those files. " +
 	"When one of this project's MCP servers fails or is missing, call status."

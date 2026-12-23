@@ -8,7 +8,7 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 flowchart LR
   subgraph project[Project]
     KJ[keyhole.json<br/>references only]
-    HF[.mcp.json / .codex/config.toml<br/>localhost URL + token]
+    HF[.mcp.json / .codex/config.toml / .cursor/mcp.json<br/>localhost URL + token]
   end
   CLI[keyhole CLI]
   subgraph daemon[keyhole daemon]
@@ -22,7 +22,7 @@ flowchart LR
     ST[(profiles.json)]
   end
   PM[(1Password / OS keyring)]
-  H[Harness<br/>Claude Code, Codex]
+  H[Harness<br/>Claude Code, Codex, Cursor]
   B[MCP backends<br/>stdio process / HTTP]
   GUI[native dialog]
   KJ --> CLI
@@ -400,6 +400,7 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 `internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
 
 - `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced (for `keyhole`, the built-in server's name, the message says so); unparseable files are left untouched.
+- `WriteMCPServersJSON`: `Merge` into the `mcpServers` object of a JSON file, for the Claude Code and Cursor emitters. Other content is kept, but not key order; a file that is not a single JSON object is an error.
 - `WriteFileAtomic`: temp + rename, file 0600, dir 0700, no rewrite when identical.
 - `EnsureGitignored`: appends `/<path>` to the project's `.gitignore`; `ErrTracked` when git tracks the file.
 - `EnsureExcluded`, for a file outside the project:
@@ -409,6 +410,7 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 - How both git helpers run git: with `LC_ALL=C`; with the path taken literally (`./<path>` for `check-ignore`, `--literal-pathspecs` for the tracked check); without any `GIT_*_PATHSPECS` variable; and without the inherited variables that tie it to another repository or change repository discovery (git's `rev-parse --local-env-vars` list plus `GIT_NAMESPACE` and `GIT_CEILING_DIRECTORIES`).
 - `internal/harness/claudecode` merges `mcpServers.<name> = {type: http, url, headers}` into `.mcp.json`.
 - `internal/harness/codex` merges `[mcp_servers.<name>]` (`url`, `http_headers`, `startup_timeout_sec = 90`) into `.codex/config.toml`, and warns that Codex only reads it in trusted projects. Comments and key order of that file are not preserved.
+- `internal/harness/cursor` merges `mcpServers.<name> = {url, headers}` into `.cursor/mcp.json`.
 
 ### Tests
 
