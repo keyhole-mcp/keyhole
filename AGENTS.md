@@ -80,7 +80,7 @@ Update this section whenever a package or directory is added or removed.
 - `make test`: `go test -race ./...`.
 - `make test-integration`: tests with build tag `integration` (includes `test/e2e`).
 - `make vet`: `go vet ./...`, then again with `-tags integration,manual`, so the tagged files are vetted too. CI runs it on both OSes.
-- `make fuzz`: fuzz `FuzzExpand` (`internal/subst`) for `FUZZTIME` (default `60s`); `go test` alone runs only its seed inputs. `fuzz.yml` runs it weekly.
+- `make fuzz`: fuzz `FuzzExpand` and `FuzzExpandPieces` (`internal/subst`) for `FUZZTIME` each (default `60s`); `go test` alone runs only their seed inputs. `fuzz.yml` runs it weekly. A failing input lands in `internal/subst/testdata/fuzz/<target>/`: commit it with the fix, so `go test` keeps checking it. A new fuzz target goes into `FUZZ_TARGETS` in the Makefile.
 - `make lint`: golangci-lint, pinned by `GOLANGCI_LINT_VERSION` in the Makefile (keep `.github/workflows/ci.yml` in sync), installed into `bin/` and run four times: with `GOOS=linux` and `GOOS=darwin`, so the other OS's files (`*_linux.go`, `*_darwin.go`, `//go:build linux` or `darwin` lines) are linted on any host, each once without build tags and once with `--build-tags integration,manual`, which adds the tagged test files (and drops the few `!integration` ones). CI's Linux leg runs the same four. The linters are set in `.golangci.yml`; `gosec` skips test code and the test helpers. A finding that is not a real problem gets a `//nolint:<linter> // <rule>: <reason>` on its line; `nolintlint` rejects a directive without a linter or a reason.
 - `make vendor`: `go mod tidy && go mod vendor`.
 - `make vulncheck`: govulncheck for the Linux and the macOS build, pinned by `GOVULNCHECK_VERSION` in the Makefile.
