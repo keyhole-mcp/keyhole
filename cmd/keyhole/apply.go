@@ -12,48 +12,39 @@ import (
 
 	"github.com/keyhole-mcp/keyhole/internal/control"
 	"github.com/keyhole-mcp/keyhole/internal/harness"
-	"github.com/keyhole-mcp/keyhole/internal/profile"
 	"github.com/keyhole-mcp/keyhole/internal/spec"
-)
-
-const (
-	harnessAuto     = "auto"        // --harness value: let autoHarness choose
-	harnessFallback = "claude-code" // when nothing in the project tells
 )
 
 func newApplyCmd() *cobra.Command {
 	var (
-		cf      clientFlags
-		hname   string
-		in, out string
-		force   bool
+		cf        clientFlags
+		harnesses []string
+		in, out   string
+		force     bool
 	)
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Register the project's keyhole.json with the daemon and write the harness config",
+		Short: "Register the project's keyhole.json with the daemon and write the harness configs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runApply(cmd, cf, hname, in, out, force)
+			return runApply(cmd, cf, harnesses, in, out, force)
 		},
 	}
 	cf.add(cmd, true)
-	cmd.Flags().StringVar(&hname, "harness", harnessAuto, "harness to write: claude-code, codex, cursor, or auto (the one of the last apply, else the one found in the project, else claude-code)")
+	cmd.Flags().StringSliceVar(&harnesses, "harness", []string{harnessAuto}, "harnesses to write, repeated or comma-separated: claude-code, codex, cursor, or auto (those applied before and those found in the project, else claude-code)")
 	cmd.Flags().StringVar(&in, "in", "", "spec file (default: <project>/keyhole.json; if that is missing, the project has no servers besides keyhole)")
-	cmd.Flags().StringVar(&out, "out", "", "harness config file to write (default: the harness's project file)")
+	cmd.Flags().StringVar(&out, "out", "", "harness config file to write (default: the harness's project file); needs a single harness")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite entries not managed by keyhole")
 	return cmd
 }
 
-func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force bool) error {
+func runApply(cmd *cobra.Command, cf clientFlags, harnesses []string, in, out string, force bool) error {
 	project, err := cf.projectDir()
 	if err != nil {
 		return err
 	}
-	var em harness.Emitter
-	if hname != harnessAuto {
-		if em, err = harness.Get(hname); err != nil {
-			return err
-		}
+	if err := checkHarnessNames(harnesses); err != nil {
+		return err
 	}
 	defaulted := in == ""
 	if defaulted {
@@ -80,16 +71,17 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	if err != nil {
 		return err
 	}
-	if em == nil {
-		var why string
-		if em, why, err = autoHarness(c, project); err != nil {
-			return err
-		}
-		if !cf.quiet {
-			fmt.Fprintf(cmd.ErrOrStderr(), "harness: %s (%s; choose with --harness)\n", em.Name(), why)
-		}
+	ems, note, err := chooseHarnesses(c, project, harnesses)
+	if err != nil {
+		return err
 	}
-	resp, err := c.Apply(cmd.Context(), control.ApplyRequest{ProjectDir: project, Harness: em.Name(), Spec: f})
+	if out != "" && len(ems) > 1 {
+		return fmt.Errorf("--out writes one file, but there are %d harnesses (%s): choose one with --harness", len(ems), emitterNames(ems))
+	}
+	if note != "" && !cf.quiet {
+		fmt.Fprintln(cmd.ErrOrStderr(), note)
+	}
+	resp, err := c.Apply(cmd.Context(), control.ApplyRequest{ProjectDir: project, Spec: f})
 	if err != nil {
 		return err
 	}
@@ -105,31 +97,38 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 			entries = append(entries, harness.Entry{Name: n, URL: st.URL, Headers: st.Headers})
 		}
 	}
-	path := out
-	if path == "" {
-		path = em.DefaultPath(project)
+	files := make([]harnessFile, 0, len(ems))
+	for _, em := range ems {
+		path := out
+		if path == "" {
+			path = em.DefaultPath(project)
+		}
+		// Ignore the file before it exists, so the token never sits in an
+		// un-ignored file.
+		if err := ensureIgnored(cmd, project, path, cf.quiet); err != nil {
+			return fmt.Errorf("make git ignore %s: %w (nothing written)", path, err)
+		}
+		files = append(files, harnessFile{em: em, path: path, managed: resp.Harnesses[em.Name()]})
 	}
-	// Ignore the file before it exists, so the token never sits in an
-	// un-ignored file.
-	if err := ensureIgnored(cmd, project, path, cf.quiet); err != nil {
-		return fmt.Errorf("make git ignore %s: %w (nothing written)", path, err)
-	}
-	prevData, prevErr := os.ReadFile(path)
-	managed, err := em.Write(path, entries, resp.Managed, force)
+	managed, undo, err := writeHarnessFiles(files, entries, force)
 	if err != nil {
 		return err
 	}
-	if err := setManaged(c, resp.Profile, managed); err != nil {
-		if prevErr == nil {
-			_ = harness.WriteFileAtomic(path, prevData)
-		} else if errors.Is(prevErr, os.ErrNotExist) {
-			_ = os.Remove(path)
+	// Harnesses not written now keep their names.
+	for n, names := range resp.Harnesses {
+		if _, ok := managed[n]; !ok {
+			managed[n] = names
 		}
-		return fmt.Errorf("record managed entries with the daemon: %w (the harness file was restored; rerun keyhole apply)", err)
 	}
-	if w, ok := em.(harness.Warner); ok {
-		for _, msg := range w.Warnings() {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+	if err := setHarnesses(c, resp.Profile, managed); err != nil {
+		undo()
+		return fmt.Errorf("record managed entries with the daemon: %w (the harness files were restored; if keyhole was just upgraded, restart the daemon, then rerun keyhole apply)", err)
+	}
+	for _, em := range ems {
+		if w, ok := em.(harness.Warner); ok {
+			for _, msg := range w.Warnings() {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+			}
 		}
 	}
 
@@ -157,44 +156,18 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	return nil
 }
 
-// autoHarness chooses the harness for project and says why. The harness of
-// the last apply wins over detection: the profile's managed names belong to
-// that harness's file, and a directory that appears later (a teammate commits
-// .cursor/) must not move the project.
-func autoHarness(c *control.Client, project string) (em harness.Emitter, why string, err error) {
-	id, err := profile.ID(project)
-	if err != nil {
-		return nil, "", err
+func emitterNames(ems []harness.Emitter) string {
+	names := make([]string, len(ems))
+	for i, em := range ems {
+		names[i] = em.Name()
 	}
-	list, err := c.List()
-	if err != nil {
-		return nil, "", err
-	}
-	for _, p := range list {
-		if p.ID != id {
-			continue
-		}
-		if em, err := harness.Get(p.Harness); err == nil {
-			return em, "used by the last apply", nil
-		}
-	}
-	found := harness.Detect(project)
-	switch len(found) {
-	case 0:
-		em, err := harness.Get(harnessFallback)
-		return em, "none found in the project", err
-	case 1:
-		return found[0], "found in the project", nil
-	}
-	names := make([]string, len(found))
-	for i, e := range found {
-		names[i] = e.Name()
-	}
-	return nil, "", fmt.Errorf("the project is set up for several harnesses (%s): choose one with --harness; later applies keep it", strings.Join(names, ", "))
+	return strings.Join(names, ", ")
 }
 
-// setManaged records the emitted names; tests replace it.
-var setManaged = func(c *control.Client, id string, names []string) error { return c.SetManaged(id, names) }
+// setHarnesses records the emitted names by harness; tests replace it.
+var setHarnesses = func(c *control.Client, id string, managed map[string][]string) error {
+	return c.SetHarnesses(id, managed)
+}
 
 // ensureIgnored adds the generated file to the project's .gitignore, or,
 // for a file outside the project, to the info/exclude of the git repository

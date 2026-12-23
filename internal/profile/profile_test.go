@@ -71,12 +71,12 @@ const ref = "${op://Vault/Item/field}"
 
 func sample() Profile {
 	return Profile{
-		ID: "p-12345678", ProjectDir: "/x", Token: "tok", Harness: "claude",
+		ID: "p-12345678", ProjectDir: "/x", Token: "tok",
 		Spec: spec.File{MCPServers: map[string]spec.Server{
 			"a": {Command: "cmd", Args: []string{"1"}, Env: map[string]string{"K": ref}},
 		}},
-		Managed: []string{"a"},
-		Updated: time.Unix(100, 0).UTC(),
+		Harnesses: map[string][]string{"claude-code": {"a"}},
+		Updated:   time.Unix(100, 0).UTC(),
 	}
 }
 
@@ -118,6 +118,39 @@ func TestStoreRoundTripAndPerms(t *testing.T) {
 	}
 }
 
+// Stores written before a project could have several harnesses hold one
+// "harness" and its "managed" names.
+func TestOpenReadsSingleHarnessProfiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	old := `[{"id":"a-1","projectDir":"/a","token":"t","harness":"codex","spec":{"mcpServers":{}},"managed":["gh","keyhole"]},
+		{"id":"b-1","projectDir":"/b","token":"t","harness":"claude-code","spec":{"mcpServers":{}},"managed":null}]`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.Get("a-1")
+	if want := map[string][]string{"codex": {"gh", "keyhole"}}; !reflect.DeepEqual(a.Harnesses, want) {
+		t.Fatalf("a: %v", a.Harnesses)
+	}
+	if a.Token != "t" || a.ProjectDir != "/a" {
+		t.Fatalf("a: other fields lost")
+	}
+	// Nothing was written for b, so it has no harness yet.
+	if b, _ := s.Get("b-1"); len(b.Harnesses) != 0 {
+		t.Fatalf("b: %v", b.Harnesses)
+	}
+	if err := s.Put(a); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), `"managed"`) || strings.Contains(string(raw), `"harness"`) {
+		t.Fatalf("old fields written back: %s", raw)
+	}
+}
+
 func TestOpenCorruptFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profiles.json")
 	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
@@ -137,11 +170,12 @@ func TestGetListReturnCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	g, _ := s.Get("p-12345678")
-	g.Managed[0] = "zzz"
+	g.Harnesses["claude-code"][0] = "zzz"
+	g.Harnesses["new"] = nil
 	g.Spec.MCPServers["a"] = spec.Server{Command: "evil"}
 	g.Spec.MCPServers["new"] = spec.Server{}
 	l := s.List()
-	l[0].Managed[0] = "yyy"
+	l[0].Harnesses["claude-code"][0] = "yyy"
 	l[0].Spec.MCPServers["a"].Env["K"] = "mut"
 	g2, _ := s.Get("p-12345678")
 	if !reflect.DeepEqual(g2, sample()) {
@@ -152,7 +186,7 @@ func TestGetListReturnCopies(t *testing.T) {
 	if err := s.Put(p); err != nil {
 		t.Fatal(err)
 	}
-	p.Managed[0] = "q"
+	p.Harnesses["claude-code"][0] = "q"
 	p.Spec.MCPServers["a"].Env["K"] = "q"
 	g3, _ := s.Get("p-12345678")
 	if !reflect.DeepEqual(g3, sample()) {
@@ -266,7 +300,7 @@ func TestPutDeleteFailureLeavesStateUnchanged(t *testing.T) {
 	}
 	defer func() { _ = os.Chmod(dir, 0o700) }()
 	changed := sample()
-	changed.Harness = "other"
+	changed.Token = "other"
 	if err := s.Put(changed); err == nil {
 		t.Fatal("want put error")
 	}

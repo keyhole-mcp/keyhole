@@ -154,7 +154,7 @@ func (e *env) spec(env map[string]string) spec.File {
 
 func (e *env) apply(f spec.File) control.ApplyResponse {
 	e.t.Helper()
-	resp, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: f})
+	resp, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Spec: f})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestStateHasNoSecrets(t *testing.T) {
 	if err != nil || got != secretValue {
 		t.Fatalf("call: %q %v", got, err)
 	}
-	if err := e.client.SetManaged(r.Profile, []string{"srv"}); err != nil {
+	if err := e.client.SetHarnesses(r.Profile, map[string][]string{"codex": {"srv"}}); err != nil {
 		t.Fatal(err)
 	}
 	e.stop()
@@ -469,22 +469,22 @@ func TestStateHasNoSecrets(t *testing.T) {
 	}
 }
 
-func TestSetManagedReturnedOnApply(t *testing.T) {
+func TestSetHarnessesReturnedOnApply(t *testing.T) {
 	e := newEnv(t)
 	e.start()
 	r := e.apply(e.spec(nil))
-	if len(r.Managed) != 0 {
-		t.Fatalf("managed %v", r.Managed)
+	if len(r.Harnesses) != 0 {
+		t.Fatalf("harnesses %v", r.Harnesses)
 	}
-	if err := e.client.SetManaged(r.Profile, []string{"srv", "old"}); err != nil {
+	if err := e.client.SetHarnesses(r.Profile, map[string][]string{"codex": {"srv", "old"}, "cursor": {"srv"}}); err != nil {
 		t.Fatal(err)
 	}
 	r = e.apply(e.spec(nil))
-	if strings.Join(r.Managed, ",") != "srv,old" {
-		t.Fatalf("managed %v", r.Managed)
+	if strings.Join(r.Harnesses["codex"], ",") != "srv,old" || strings.Join(r.Harnesses["cursor"], ",") != "srv" {
+		t.Fatalf("harnesses %v", r.Harnesses)
 	}
 	var ce *control.Error
-	if err := e.client.SetManaged("nope-00000000", nil); !errors.As(err, &ce) || ce.Code != 404 {
+	if err := e.client.SetHarnesses("nope-00000000", nil); !errors.As(err, &ce) || ce.Code != 404 {
 		t.Fatalf("unknown profile: %v", err)
 	}
 }
@@ -643,12 +643,12 @@ func TestApplyRefusesProfileOfAnotherProjectDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := profile.Profile{ID: id, ProjectDir: other, Token: profile.NewToken(), Harness: "claude", Spec: e.spec(nil), Updated: time.Now()}
+	stored := profile.Profile{ID: id, ProjectDir: other, Token: profile.NewToken(), Spec: e.spec(nil), Updated: time.Now()}
 	if err := st.Put(stored); err != nil {
 		t.Fatal(err)
 	}
 	e.start()
-	_, err = e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: secretSpec(e)})
+	_, err = e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Spec: secretSpec(e)})
 	var ce *control.Error
 	if !errors.As(err, &ce) || ce.Code != http.StatusConflict || !strings.Contains(ce.Error(), other) {
 		t.Fatalf("want 409 naming the other project, got %v", err)

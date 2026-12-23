@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -68,7 +70,7 @@ func printStatus(cmd *cobra.Command, st control.StatusResponse, ack bool) {
 	fmt.Fprintf(w, "profiles: %d\n", len(st.Profiles))
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	for _, p := range st.Profiles {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", p.ID, p.Harness, strings.Join(p.Servers, ","), p.ProjectDir)
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", p.ID, strings.Join(slices.Sorted(maps.Keys(p.Harnesses)), ","), strings.Join(p.Servers, ","), p.ProjectDir)
 	}
 	_ = tw.Flush()
 	fmt.Fprintf(w, "backends: %d\n", len(st.Backends))

@@ -393,8 +393,8 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 	cur, _ := d.store.Get(id) // LastUsed may have moved while the gate waited
 	p := profile.Profile{
-		ID: id, ProjectDir: dir, Token: token, Harness: req.Harness, Spec: req.Spec,
-		Managed: old.Managed, LastUsed: cur.LastUsed, Updated: d.now(),
+		ID: id, ProjectDir: dir, Token: token, Spec: req.Spec,
+		Harnesses: old.Harnesses, LastUsed: cur.LastUsed, Updated: d.now(),
 	}
 	if err := d.store.Put(p); err != nil {
 		return control.ApplyResponse{}, fmt.Errorf("store profile: %w", err)
@@ -432,9 +432,9 @@ func (d *daemon) Apply(ctx context.Context, id string, req control.ApplyRequest)
 	}
 	d.log.Info("profile applied", "profile", id, "added", added, "removed", removed, "changed", changed)
 
-	resp := control.ApplyResponse{Profile: id, Servers: map[string]control.ServerStatus{}, Managed: old.Managed}
-	if resp.Managed == nil {
-		resp.Managed = []string{}
+	resp := control.ApplyResponse{Profile: id, Servers: map[string]control.ServerStatus{}, Harnesses: old.Harnesses}
+	if resp.Harnesses == nil {
+		resp.Harnesses = map[string][]string{}
 	}
 	for name := range req.Spec.MCPServers {
 		st, ok := status[name]
@@ -540,8 +540,8 @@ func (d *daemon) remove(id string) error {
 	return nil
 }
 
-// SetManaged implements control.Service.
-func (d *daemon) SetManaged(id string, names []string) error {
+// SetHarnesses implements control.Service.
+func (d *daemon) SetHarnesses(id string, managed map[string][]string) error {
 	end, err := d.begin()
 	if err != nil {
 		return err
@@ -556,7 +556,7 @@ func (d *daemon) SetManaged(id string, names []string) error {
 	if !ok {
 		return control.Errorf(http.StatusNotFound, "no profile %q", id)
 	}
-	p.Managed = slices.Clone(names)
+	p.Harnesses = managed // Put stores a copy
 	if err := d.store.Put(p); err != nil {
 		return fmt.Errorf("store profile: %w", err)
 	}
@@ -606,8 +606,8 @@ func (d *daemon) List() []control.ProfileStatus {
 	for _, p := range ps {
 		names := sortedNames(p.Spec)
 		out = append(out, control.ProfileStatus{
-			ID: p.ID, ProjectDir: p.ProjectDir, Harness: p.Harness, Servers: names,
-			Managed: p.Managed, LastUsed: p.LastUsed, Updated: p.Updated,
+			ID: p.ID, ProjectDir: p.ProjectDir, Servers: names,
+			Harnesses: p.Harnesses, LastUsed: p.LastUsed, Updated: p.Updated,
 		})
 	}
 	return out

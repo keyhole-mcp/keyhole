@@ -47,12 +47,13 @@ func (c *Client) Apply(ctx context.Context, req ApplyRequest) (ApplyResponse, er
 	return resp, err
 }
 
-// SetManaged records the server names emitted into the harness file.
-func (c *Client) SetManaged(id string, names []string) error {
-	if names == nil {
-		names = []string{}
+// SetHarnesses records the project's harnesses, each with the server names
+// emitted into its file. It replaces what was recorded before.
+func (c *Client) SetHarnesses(id string, managed map[string][]string) error {
+	if managed == nil {
+		managed = map[string][]string{}
 	}
-	return c.call(http.MethodPut, "/v1/profiles/"+url.PathEscape(id)+"/managed", names, nil)
+	return c.call(http.MethodPut, "/v1/profiles/"+url.PathEscape(id)+"/harnesses", managed, nil)
 }
 
 // Remove deletes a profile and stops its backends.

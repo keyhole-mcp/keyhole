@@ -145,7 +145,7 @@ func TestBuiltinWrongTokenAndOtherProfile(t *testing.T) {
 	e.start()
 	a := e.apply(spec.File{}).Servers["keyhole"]
 	other := t.TempDir()
-	rb, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: other, Harness: "claude", Spec: spec.File{}})
+	rb, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: other, Spec: spec.File{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestLegacyUserServerNamedKeyhole(t *testing.T) {
 		"srv":     {Command: e.exe, Env: map[string]string{"GREETING": "hi"}},
 	}}
 	const tok = "legacy-endpoint-token"
-	p := profile.Profile{ID: id, ProjectDir: dir, Token: tok, Harness: "claude", Spec: legacy, Updated: time.Now()}
+	p := profile.Profile{ID: id, ProjectDir: dir, Token: tok, Spec: legacy, Updated: time.Now()}
 	data, err := json.Marshal([]profile.Profile{p})
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestLegacyUserServerNamedKeyhole(t *testing.T) {
 		t.Fatalf("no warning about the user server named keyhole:\n%s", logs)
 	}
 
-	_, err = e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: legacy})
+	_, err = e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Spec: legacy})
 	var ce *control.Error
 	if !errors.As(err, &ce) || !strings.Contains(ce.Error(), "reserved") {
 		t.Fatalf("re-apply: %v", err)
@@ -390,7 +390,7 @@ func TestBuiltinStatusOnlyOwnProfile(t *testing.T) {
 	a := e.apply(secretSpec(e))
 	other := t.TempDir()
 	f := spec.File{MCPServers: map[string]spec.Server{"other-srv": {URL: "https://o.example/mcp"}}}
-	if _, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: other, Harness: "claude", Spec: f}); err != nil {
+	if _, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: other, Spec: f}); err != nil {
 		t.Fatal(err)
 	}
 	out, txt := builtinStatus(t, a.Servers["keyhole"])
@@ -421,7 +421,7 @@ func TestBuiltinStatusCommandNotOnPath(t *testing.T) {
 	e := newEnv(t)
 	e.start()
 	f := spec.File{MCPServers: map[string]spec.Server{"srv": {Command: "keyhole-test-no-such-command"}}}
-	r, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Harness: "claude", Spec: f})
+	r, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: e.project, Spec: f})
 	if err != nil {
 		t.Fatal(err)
 	}

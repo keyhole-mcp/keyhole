@@ -124,7 +124,8 @@ func IsFile(path string) bool {
 }
 
 // Merge applies entries to servers (the harness's server table) in place:
-// it rejects invalid names and foreign entries, removes stale managed names,
+// it rejects invalid names and foreign entries (an entry that already points
+// at the very endpoint to write is keyhole's, recorded or not), removes stale managed names,
 // and sets build(entry) for each entry. It returns the sorted managed names.
 // On error servers is unchanged.
 func Merge(servers map[string]any, path string, entries []Entry, previouslyManaged []string, force bool, build func(Entry) any) ([]string, error) {
@@ -141,7 +142,7 @@ func Merge(servers map[string]any, path string, entries []Entry, previouslyManag
 			return nil, fmt.Errorf("duplicate server name %q", e.Name)
 		}
 		seen[e.Name] = true
-		if _, exists := servers[e.Name]; exists && !prev[e.Name] && !force {
+		if old, exists := servers[e.Name]; exists && !prev[e.Name] && !force && !isEndpoint(old, e.URL) {
 			return nil, ForeignEntry(e.Name, path)
 		}
 	}
@@ -157,6 +158,17 @@ func Merge(servers map[string]any, path string, entries []Entry, previouslyManag
 	}
 	sort.Strings(managed)
 	return managed, nil
+}
+
+// isEndpoint reports whether a server entry has exactly this url. Every
+// harness so far calls the field "url".
+func isEndpoint(entry any, url string) bool {
+	m, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	got, ok := m["url"].(string)
+	return ok && got == url
 }
 
 // WriteFileAtomic writes data to path (mode 0600) through a temp file in the

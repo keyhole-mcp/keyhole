@@ -24,7 +24,6 @@ const (
 // ApplyRequest creates or updates the profile of ProjectDir.
 type ApplyRequest struct {
 	ProjectDir string    `json:"projectDir"`
-	Harness    string    `json:"harness"`
 	Spec       spec.File `json:"spec"`
 }
 
@@ -37,23 +36,22 @@ type ServerStatus struct {
 	Headers map[string]string `json:"headers"`
 }
 
-// ApplyResponse lists every server of the applied profile. Managed holds the
-// names the client emitted into the harness file last time.
+// ApplyResponse lists every server of the applied profile. Harnesses
+// holds, by harness, the names the client emitted into its file last time.
 type ApplyResponse struct {
-	Profile string                  `json:"profile"`
-	Servers map[string]ServerStatus `json:"servers"`
-	Managed []string                `json:"managed"`
+	Profile   string                  `json:"profile"`
+	Servers   map[string]ServerStatus `json:"servers"`
+	Harnesses map[string][]string     `json:"harnesses"`
 }
 
 // ProfileStatus describes a stored profile without its token.
 type ProfileStatus struct {
-	ID         string    `json:"id"`
-	ProjectDir string    `json:"projectDir"`
-	Harness    string    `json:"harness"`
-	Servers    []string  `json:"servers"`
-	Managed    []string  `json:"managed"`
-	LastUsed   time.Time `json:"lastUsed"`
-	Updated    time.Time `json:"updated"`
+	ID         string              `json:"id"`
+	ProjectDir string              `json:"projectDir"`
+	Servers    []string            `json:"servers"`
+	Harnesses  map[string][]string `json:"harnesses"` // managed names by harness
+	LastUsed   time.Time           `json:"lastUsed"`
+	Updated    time.Time           `json:"updated"`
 }
 
 // StatusResponse is the daemon state.
@@ -98,7 +96,7 @@ type Service interface {
 	Revoke(profile, server string) error
 	Approve(id string) error
 	Deny(id string) error
-	SetManaged(id string, names []string) error
+	SetHarnesses(id string, managed map[string][]string) error
 	Prune() ([]string, error)
 	AckEvents(upTo uint64)
 }

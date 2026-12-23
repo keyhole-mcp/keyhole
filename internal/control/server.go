@@ -31,12 +31,12 @@ func NewHandler(svc Service) http.Handler {
 		resp, err := svc.Apply(r.Context(), r.PathValue("id"), req)
 		reply(w, resp, err)
 	})
-	mux.HandleFunc("PUT /v1/profiles/{id}/managed", func(w http.ResponseWriter, r *http.Request) {
-		var names []string
-		if !decode(w, r, &names) {
+	mux.HandleFunc("PUT /v1/profiles/{id}/harnesses", func(w http.ResponseWriter, r *http.Request) {
+		var managed map[string][]string
+		if !decode(w, r, &managed) {
 			return
 		}
-		reply(w, nil, svc.SetManaged(r.PathValue("id"), names))
+		reply(w, nil, svc.SetHarnesses(r.PathValue("id"), managed))
 	})
 	mux.HandleFunc("DELETE /v1/profiles/{id}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, svc.Remove(r.PathValue("id")))
