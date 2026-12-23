@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/keyhole-mcp/keyhole/internal/harness"
@@ -212,5 +213,37 @@ func TestTrailingContentRejected(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p); string(b) != orig {
 		t.Fatal("overwritten")
+	}
+}
+
+func TestDetect(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		path string // created in the project; a trailing slash makes a directory
+		want bool
+	}{
+		{"empty project", "", false},
+		{"directory", ".claude/", true},
+		{"config file", ".mcp.json", true},
+		{"file named like the directory", ".claude", false},
+		{"other harness", ".cursor/", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			switch p := filepath.Join(dir, c.path); {
+			case c.path == "":
+			case strings.HasSuffix(c.path, "/"):
+				if err := os.Mkdir(p, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := emitter(t).Detect(dir); got != c.want {
+				t.Fatalf("Detect = %v, want %v", got, c.want)
+			}
+		})
 	}
 }

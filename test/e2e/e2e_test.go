@@ -467,6 +467,51 @@ func TestE2EClaudeFlow(t *testing.T) {
 	}
 }
 
+func TestE2ECursorFlow(t *testing.T) {
+	r := newRig(t)
+	r.keyhole("apply", "--harness", "cursor")
+
+	path := filepath.Join(r.project, ".cursor", "mcp.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		MCPServers map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := f.MCPServers["t"]
+	if !ok || e.URL == "" || e.Headers["Authorization"] == "" {
+		t.Fatalf("bad mcp.json: %s", b)
+	}
+	if !strings.Contains(readGitignore(t, r.project), ".cursor/mcp.json") {
+		t.Error(".cursor/mcp.json is not gitignored")
+	}
+
+	if got := callEchoEnv(t, endpoint{e.URL, e.Headers}); got != fakeValue {
+		t.Fatalf("echo_env returned %d bytes, want the fake value (%d bytes)", len(got), len(fakeValue))
+	}
+	grepTree(t, r.project, fakeValue)
+
+	r.finish()
+
+	if b, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	f.MCPServers = nil
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.MCPServers) != 0 {
+		t.Errorf("entries remain after remove: %s", b)
+	}
+}
+
 func TestE2ECodexFlow(t *testing.T) {
 	r := newRig(t)
 	r.keyhole("apply", "--harness", "codex")

@@ -21,7 +21,7 @@ func TestOpsRejectedAfterClose(t *testing.T) {
 	if err := d.Remove("x"); !errors.As(err, &ce) || ce.Code != http.StatusServiceUnavailable {
 		t.Fatalf("remove: %v", err)
 	}
-	if err := d.SetManaged("x", nil); !errors.As(err, &ce) || ce.Code != http.StatusServiceUnavailable {
+	if err := d.SetHarnesses("x", nil); !errors.As(err, &ce) || ce.Code != http.StatusServiceUnavailable {
 		t.Fatalf("set managed: %v", err)
 	}
 	if ids, err := d.Prune(); err == nil || len(ids) != 0 {

@@ -331,3 +331,25 @@ func TestTrackedWarningIgnoresInheritedRepoEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeForeignEntry(t *testing.T) {
+	const url = "http://127.0.0.1:7317/p/x-1/gh/mcp"
+	build := func(e harness.Entry) any { return map[string]any{"url": e.URL} }
+	entries := []harness.Entry{{Name: "gh", URL: url}}
+	// keyhole's own endpoint, whose name is no longer recorded (a pruned
+	// profile, or one from before names were kept per harness).
+	own := map[string]any{"gh": map[string]any{"url": url, "headers": map[string]any{"Authorization": "old"}}}
+	if _, err := harness.Merge(own, "f", entries, nil, false, build); err != nil {
+		t.Fatalf("own entry: %v", err)
+	}
+	for _, v := range []any{
+		map[string]any{"url": "http://127.0.0.1:7317/p/other-1/gh/mcp"},
+		map[string]any{"command": "x"},
+		map[string]any{},
+		"x", nil,
+	} {
+		if _, err := harness.Merge(map[string]any{"gh": v}, "f", entries, nil, false, build); !errors.Is(err, harness.ErrForeignEntry) {
+			t.Errorf("%v: err = %v", v, err)
+		}
+	}
+}

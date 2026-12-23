@@ -8,7 +8,7 @@ Current state of keyhole. Decisions and their rationale are recorded in [adr/](a
 flowchart LR
   subgraph project[Project]
     KJ[keyhole.json<br/>references only]
-    HF[.mcp.json / .codex/config.toml<br/>localhost URL + token]
+    HF[.mcp.json / .codex/config.toml / .cursor/mcp.json<br/>localhost URL + token]
   end
   CLI[keyhole CLI]
   subgraph daemon[keyhole daemon]
@@ -22,7 +22,7 @@ flowchart LR
     ST[(profiles.json)]
   end
   PM[(1Password / OS keyring)]
-  H[Harness<br/>Claude Code, Codex]
+  H[Harness<br/>Claude Code, Codex, Cursor]
   B[MCP backends<br/>stdio process / HTTP]
   GUI[native dialog]
   KJ --> CLI
@@ -50,6 +50,7 @@ sequenceDiagram
   participant U as user (dialog)
   participant S as profile store
   C->>C: read keyhole.json (none: no servers), validate
+  C->>D: GET /v1/profiles (harnesses applied before)
   C->>D: PUT /v1/profiles/{id} (project dir, spec)
   D->>D: validate (400), canonicalize project dir (409 if the id belongs to another dir), diff against stored spec
   loop each local server and each server with references
@@ -68,9 +69,9 @@ sequenceDiagram
   end
   D->>S: store unresolved spec and token (token kept on re-apply)
   D->>D: swap in endpoints of added and changed servers, close the old endpoints and stop the backends of removed and changed ones
-  D-->>C: per server status, URL, Authorization header (the built-in keyhole server included), previously managed names
-  C->>C: make git ignore the harness file, then merge entries into it
-  C->>D: PUT /v1/profiles/{id}/managed (emitted names)
+  D-->>C: per server status, URL, Authorization header (the built-in keyhole server included), previously managed names per harness
+  C->>C: make git ignore the harness files, then merge entries into all of them or none
+  C->>D: PUT /v1/profiles/{id}/harnesses (emitted names per harness)
 ```
 
 No secret is resolved during apply; the dialog is the only point where a spec needs a human. Backends start on the first request.
@@ -154,9 +155,9 @@ Rules that follow from this:
 | Location | Content |
 | --- | --- |
 | Config (`$XDG_CONFIG_HOME/keyhole/config.toml`; macOS `~/Library/Application Support/keyhole/`) | Daemon configuration, no secrets. |
-| State (`$XDG_STATE_HOME/keyhole/profiles.json`; macOS same support directory) | Per profile: project directory, harness, unresolved spec with references only, endpoint token, managed server names, last used. Directory 0700, file 0600, atomic writes. |
+| State (`$XDG_STATE_HOME/keyhole/profiles.json`; macOS same support directory) | Per profile: project directory, unresolved spec with references only, endpoint token, harnesses with the server names managed in each one's file, last used. Directory 0700, file 0600, atomic writes. |
 | Runtime (`$XDG_RUNTIME_DIR/keyhole/control.sock`; macOS same support directory) | Control socket, directory 0700, socket 0600, peer uid checked. |
-| Project | `keyhole.json` (committed) and the generated harness file (ignored by git; localhost URLs and the endpoint token only). A harness file written with `--out` outside the project is ignored through the `info/exclude` of the git repository it is in, if any. |
+| Project | `keyhole.json` (committed) and the generated harness files (ignored by git; localhost URLs and the endpoint token only). A harness file written with `--out` outside the project is ignored through the `info/exclude` of the git repository it is in, if any. |
 | Service files | systemd user unit or launchd plist holding the executable path and `PATH`. |
 
 keyhole never writes approvals, resolved secrets or backend state to disk. The one leak path is backend stderr: keyhole logs each line a backend writes to stderr at info level, with the server name, to the daemon log (journald on Linux, `~/Library/Logs/keyhole.log` on macOS). A secret a backend prints to stderr therefore ends up in that log on disk. Set `log_level = "warn"` to drop backend stderr.
@@ -309,8 +310,8 @@ The server's `instructions` (`builtin.Instructions`, in the initialize result, w
 
 ### Profiles and control
 
-- `internal/profile`: `Store` keeps profiles (project dir, harness, unresolved spec with secret references only, endpoint token, managed server names, last used/updated) in one JSON file (dir 0700, file 0600, atomic tmp+fsync+rename).
-  - `Open` fails on an unparseable file; `Get`/`List` return deep copies.
+- `internal/profile`: `Store` keeps profiles (project dir, unresolved spec with secret references only, endpoint token, managed server names per harness, last used/updated) in one JSON file (dir 0700, file 0600, atomic tmp+fsync+rename).
+  - `Open` fails on an unparseable file and reads the older format with one `harness` and its `managed` names; `Get`/`List` return deep copies.
   - `Touch` updates memory and persists at most once a minute; `Flush` persists pending touches.
   - The id is `<sanitized basename, <=32 chars>-<8 hex of sha256(realpath)>`.
   - `Diff` compares specs by server hash.
@@ -325,7 +326,7 @@ The server's `instructions` (`builtin.Instructions`, in the initialize result, w
 | Route | Purpose |
 | --- | --- |
 | `PUT /v1/profiles/{id}` | Apply; `id` must be the profile id of `projectDir`. |
-| `PUT /v1/profiles/{id}/managed` | JSON array of names emitted into the harness file. |
+| `PUT /v1/profiles/{id}/harnesses` | JSON object: harness name to the names emitted into its file. Harnesses not in it keep their names. |
 | `DELETE /v1/profiles/{id}` | Remove a profile. |
 | `GET /v1/profiles` | List profiles. |
 | `GET /v1/status` | Profiles, backends, providers, pending approvals, unacknowledged security events and the number dropped. |
@@ -386,7 +387,7 @@ Apply follows the [Apply flow](#apply-flow). Details the diagram leaves out:
 - Remote servers without references skip the gate. Server status is `ready`, `denied` (also when auto-denied), or `error` with the message.
 - Every server gets `http://<listen>/p/<id>/<name>/mcp` and `Authorization: Bearer <token>`, a denied one too.
 
-Prune runs at start, hourly and on request. It removes profiles whose project dir is gone or that were unused for `prune_after`: close endpoints, stop backends, delete. Mutations (apply, remove, managed, prune) are refused with 503 once shutdown begins.
+Prune runs at start, hourly and on request. It removes profiles whose project dir is gone or that were unused for `prune_after`: close endpoints, stop backends, delete. Mutations (apply, remove, harnesses, prune) are refused with 503 once shutdown begins.
 
 ### Hardening and service
 
@@ -397,9 +398,12 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 
 ### Harness emitters
 
-`internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
+`internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Detect`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
 
-- `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced (for `keyhole`, the built-in server's name, the message says so); unparseable files are left untouched.
+- `Detect(projectDir)`: the registered emitters whose own `Detect` recognizes the project: `.claude/` or `.mcp.json` (Claude Code), `.codex/` (Codex), `.cursor/` (Cursor). `keyhole apply --harness auto`, the default, writes those and the ones stored in the project's profile, or `claude-code` when there is none of either. The client resolves this; the daemon only stores harness names.
+- `apply` and `remove` change all chosen files or none (`cmd/keyhole/harness.go`): an error, also from recording the names, restores the files already written. Harnesses not chosen keep their stored names. Both commands refuse a daemon that does not report `harnesses`, one still running from before an upgrade.
+- `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced or its `url` is the endpoint about to be written (for `keyhole`, the built-in server's name, the message says so); unparseable files are left untouched.
+- `WriteMCPServersJSON`: `Merge` into the `mcpServers` object of a JSON file, for the Claude Code and Cursor emitters. Other content is kept, but not key order; a file that is not a single JSON object is an error.
 - `WriteFileAtomic`: temp + rename, file 0600, dir 0700, no rewrite when identical.
 - `EnsureGitignored`: appends `/<path>` to the project's `.gitignore`; `ErrTracked` when git tracks the file.
 - `EnsureExcluded`, for a file outside the project:
@@ -409,6 +413,7 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 - How both git helpers run git: with `LC_ALL=C`; with the path taken literally (`./<path>` for `check-ignore`, `--literal-pathspecs` for the tracked check); without any `GIT_*_PATHSPECS` variable; and without the inherited variables that tie it to another repository or change repository discovery (git's `rev-parse --local-env-vars` list plus `GIT_NAMESPACE` and `GIT_CEILING_DIRECTORIES`).
 - `internal/harness/claudecode` merges `mcpServers.<name> = {type: http, url, headers}` into `.mcp.json`.
 - `internal/harness/codex` merges `[mcp_servers.<name>]` (`url`, `http_headers`, `startup_timeout_sec = 90`) into `.codex/config.toml`, and warns that Codex only reads it in trusted projects. Comments and key order of that file are not preserved.
+- `internal/harness/cursor` merges `mcpServers.<name> = {url, headers}` into `.cursor/mcp.json`.
 
 ### Tests
 

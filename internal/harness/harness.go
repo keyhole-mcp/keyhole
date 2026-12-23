@@ -1,5 +1,5 @@
 // Package harness writes keyhole endpoint entries into the project config of
-// an agent harness (Claude Code, Codex). The files contain only localhost URLs
+// an agent harness (Claude Code, Codex, Cursor). The files contain only localhost URLs
 // and the endpoint token, never password-manager secrets.
 package harness
 
@@ -26,6 +26,10 @@ type Entry struct {
 type Emitter interface {
 	Name() string
 	DefaultPath(projectDir string) string
+	// Detect reports whether the project in projectDir is set up for this
+	// harness. The rule is the emitter's own (a directory, a file, its
+	// content); it must be cheap, change nothing and not use the network.
+	Detect(projectDir string) bool
 	// Write merges entries into the file at path. Entries named in
 	// previouslyManaged are replaced; previously managed names absent from
 	// entries are removed. It returns the sorted names now managed.
@@ -88,8 +92,40 @@ func Get(name string) (Emitter, error) {
 	return nil, fmt.Errorf("unknown harness %q (available: %v)", name, names)
 }
 
+// Detect returns the registered emitters that recognize the project in
+// projectDir, sorted by name.
+func Detect(projectDir string) []Emitter {
+	mu.Lock()
+	all := make([]Emitter, 0, len(registry))
+	for _, e := range registry {
+		all = append(all, e)
+	}
+	mu.Unlock()
+	var found []Emitter
+	for _, e := range all {
+		if e.Detect(projectDir) {
+			found = append(found, e)
+		}
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Name() < found[j].Name() })
+	return found
+}
+
+// IsDir reports whether path is a directory; a helper for Detect rules.
+func IsDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
+// IsFile reports whether path is a regular file; a helper for Detect rules.
+func IsFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // Merge applies entries to servers (the harness's server table) in place:
-// it rejects invalid names and foreign entries, removes stale managed names,
+// it rejects invalid names and foreign entries (an entry that already points
+// at the very endpoint to write is keyhole's, recorded or not), removes stale managed names,
 // and sets build(entry) for each entry. It returns the sorted managed names.
 // On error servers is unchanged.
 func Merge(servers map[string]any, path string, entries []Entry, previouslyManaged []string, force bool, build func(Entry) any) ([]string, error) {
@@ -106,7 +142,7 @@ func Merge(servers map[string]any, path string, entries []Entry, previouslyManag
 			return nil, fmt.Errorf("duplicate server name %q", e.Name)
 		}
 		seen[e.Name] = true
-		if _, exists := servers[e.Name]; exists && !prev[e.Name] && !force {
+		if old, exists := servers[e.Name]; exists && !prev[e.Name] && !force && !isEndpoint(old, e.URL) {
 			return nil, ForeignEntry(e.Name, path)
 		}
 	}
@@ -122,6 +158,17 @@ func Merge(servers map[string]any, path string, entries []Entry, previouslyManag
 	}
 	sort.Strings(managed)
 	return managed, nil
+}
+
+// isEndpoint reports whether a server entry has exactly this url. Every
+// harness so far calls the field "url".
+func isEndpoint(entry any, url string) bool {
+	m, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	got, ok := m["url"].(string)
+	return ok && got == url
 }
 
 // WriteFileAtomic writes data to path (mode 0600) through a temp file in the

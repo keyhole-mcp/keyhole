@@ -4,9 +4,9 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/keyhole-mcp/keyhole/badge)](https://scorecard.dev/viewer/?uri=github.com/keyhole-mcp/keyhole)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Agent harnesses such as Claude Code and Codex start MCP servers themselves and want their secrets as plain environment variables or values in config files. Those files leak through git and backups, and the agent itself (an LLM with shell access, possibly prompt-injected) can read them and send them elsewhere.
+Agent harnesses such as Claude Code, Codex and Cursor start MCP servers themselves and want their secrets as plain environment variables or values in config files. Those files leak through git and backups, and the agent itself (an LLM with shell access, possibly prompt-injected) can read them and send them elsewhere.
 
-keyhole is a user daemon plus a client CLI in one binary. A project commits a `keyhole.json` that holds only references such as `${op://Private/GitHub/token}`. The daemon resolves them from a password manager (1Password, the OS keyring) after you approve the server in a native dialog. It runs or proxies the MCP servers and serves each project as local Streamable HTTP endpoints. The client writes the harness config (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex). That file contains only `127.0.0.1` URLs and an endpoint token, is ignored by git, and never contains a secret.
+keyhole is a user daemon plus a client CLI in one binary. A project commits a `keyhole.json` that holds only references such as `${op://Private/GitHub/token}`. The daemon resolves them from a password manager (1Password, the OS keyring) after you approve the server in a native dialog. It runs or proxies the MCP servers and serves each project as local Streamable HTTP endpoints. The client writes the harness config (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex, `.cursor/mcp.json` for Cursor). That file contains only `127.0.0.1` URLs and an endpoint token, is ignored by git, and never contains a secret.
 
 Supported platforms: Linux and macOS (amd64, arm64).
 
@@ -67,11 +67,11 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
 6. **Apply it and start the harness** ([Usage](#usage)):
 
    ```
-   keyhole apply                   # Codex: keyhole apply --harness codex
+   keyhole apply                   # finds your harnesses; to choose: --harness codex
    MCP_TIMEOUT=90000 claude
    ```
 
-   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes the harness file (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex), gitignored, with local URLs and an endpoint token. Secrets are resolved only when the harness first connects, so that is when 1Password asks you to authorize the daemon. This is a second prompt, separate from the one `secret test` caused in step 4, and on Linux it names "Unknown Application" for the installed service; allow it ([the authorization prompt](#1password)). `MCP_TIMEOUT` gives Claude Code time to wait for that prompt or an approval dialog. Claude Code also asks you to trust the project's MCP servers on first use.
+   `apply` shows one approval dialog per server: `github` because it runs locally, `docs` because it uses a secret ([Approval](#approval)). It then writes the harness files (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex, `.cursor/mcp.json` for Cursor; [which harness](#which-harness)), gitignored, with local URLs and an endpoint token. Secrets are resolved only when the harness first connects, so that is when 1Password asks you to authorize the daemon. This is a second prompt, separate from the one `secret test` caused in step 4, and on Linux it names "Unknown Application" for the installed service; allow it ([the authorization prompt](#1password)). `MCP_TIMEOUT` gives Claude Code time to wait for that prompt or an approval dialog. Claude Code also asks you to trust the project's MCP servers on first use.
 
 Run `keyhole apply` again whenever `keyhole.json` changes. Approvals live only in the daemon's memory, so the dialogs come back after the daemon restarts or you log in again.
 
@@ -346,7 +346,7 @@ Everyone who clones the project resolves the same references against their own p
 ## Usage
 
 ```
-keyhole apply [--harness claude-code|codex] [--in keyhole.json] [--out path] [--force] [-q]
+keyhole apply [--harness auto|claude-code|codex|cursor]... [--in keyhole.json] [--out path] [--force] [-q]
 keyhole remove [--out path]
 keyhole status [--flush-secrets] [--json] [--ack]
 keyhole prune
@@ -363,14 +363,14 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 
 | Command | What it does |
 | --- | --- |
-| `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness file and writes it, with the built-in `keyhole` server next to yours. Without `keyhole.json` the project has only the built-in server, and `apply` says so on stderr, even with `-q`, because any servers applied before are removed (an `--in` file that does not exist is an error). Run it whenever `keyhole.json` changes; it is idempotent. |
-| `remove` | Drops the project's profile and removes its entries from the harness file (pass the same `--out` as `apply`). |
+| `apply` | Validates `keyhole.json`, registers it, asks for approval, makes git ignore the harness files and writes them, with the built-in `keyhole` server next to yours. Without `keyhole.json` the project has only the built-in server, and `apply` says so on stderr, even with `-q`, because any servers applied before are removed (an `--in` file that does not exist is an error). Run it whenever `keyhole.json` changes; it is idempotent. |
+| `remove` | Drops the project's profile and removes its entries from the files of all its harnesses (pass the same `--out` as `apply`). |
 | `status` | Shows security events first, then profiles, running servers, providers and pending approvals. `--ack` clears the events it shows. `--flush-secrets` clears cached secrets and a remembered 1Password denial. |
 | `prune` | Removes profiles (not files) whose project directory is gone or that were unused for `prune_after`. The daemon also prunes at start and hourly. |
 
 **`apply` output.** One line per server: `✓ name url`, `✗ name denied` or `✗ name error: ...`. A server fails with `error` when the daemon cannot find or read its command, or when it uses a reference whose provider is not enabled. Exit code: `0` all ready, `2` some denied or failed, `1` hard error. Warnings go to stderr, even with `-q`, and do not change the exit code; read them, since one says git tracks the harness file and its endpoint token.
 
-**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. That includes a hand-written entry named `keyhole`, the name of the built-in server: remove it, or pass `--force` to replace it. `--harness` picks the format and `--out` the path. Before writing, `apply` makes git ignore the file:
+**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. That includes a hand-written entry named `keyhole`, the name of the built-in server: remove it, or pass `--force` to replace it. `--harness` picks the formats and `--out` the path ([which harness](#which-harness)). Before writing, `apply` makes git ignore the file:
 
 - inside the project: an entry in the project's `.gitignore`;
 - outside the project, in another git repository: an entry in that repository's `.git/info/exclude`, which is local to that clone and never committed;
@@ -379,6 +379,20 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 If the project's `.gitignore` cannot be updated, `apply` writes nothing. Outside the project, any problem (git refuses the repository, a `!` rule in its `.gitignore` overrides the exclude) is a warning. `apply` also warns when git tracks the harness file.
 
 **Profiles and endpoints.** Each project directory gets a profile, `<project>-<hash>`. Each server is served at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` (`127.0.0.1:7317` is the default `listen`) with a bearer token. URLs and tokens survive daemon restarts; moving the project directory creates a new endpoint. Servers start on the first request, stop after `backend_idle` and restart with backoff after a crash.
+
+### Which harness
+
+By default (`--harness auto`) `apply` writes the file of every harness that applies to the project, and says on stderr which ones and why (not with `-q`):
+
+- those applied to the project before;
+- those it finds in the project directory: `.claude/` or `.mcp.json` for Claude Code, `.codex/` for Codex, `.cursor/` for Cursor;
+- Claude Code, if there is none of either.
+
+To choose, name one or more: `--harness cursor`, `--harness claude-code,codex`, or repeat the flag. That writes only those files; harnesses applied before stay registered, and the next `auto` updates them too. To drop one, run `keyhole remove` and apply again with `--harness`. `auto` would pick up a harness whose directory (or `.mcp.json`, which `remove` cleans but does not delete) is still there, so keep naming the ones you want.
+
+All harnesses of a project share its endpoints, token, approvals and running servers. `apply` writes all the files or none: when one cannot be written (an entry it did not write, a file it cannot parse), the others stay as they were; name the others with `--harness` to go on without it. `--force` applies to every file written. `--out` needs a single harness; the path does not influence which one `auto` chooses.
+
+Generated harness files are ignored by git (and `apply` warns when git tracks one). They contain only localhost URLs and the endpoint token. Only `keyhole.json` is committed.
 
 ### Claude Code
 
@@ -398,11 +412,17 @@ keyhole apply --harness codex
 
 This writes `.codex/config.toml` (`[mcp_servers.<name>]` with `url`, `http_headers` and `startup_timeout_sec = 90`) and gitignores it. Codex reads project config only in trusted projects; `apply` prints a reminder. keyhole rewrites the file as TOML, so comments and key order in it are not preserved.
 
-Generated harness files are ignored by git (and `apply` warns when git tracks one). They contain only localhost URLs and the endpoint token. Only `keyhole.json` is committed.
+### Cursor
+
+```
+keyhole apply --harness cursor
+```
+
+This writes `.cursor/mcp.json` (`{"url": ..., "headers": {"Authorization": ...}}` per server under `mcpServers`) and gitignores it. Cursor may ask you to approve the project's servers; in the Cursor CLI, `agent mcp enable <name>` approves one. The file must be plain JSON: `apply` refuses to change one with comments. Key order in it is not preserved.
 
 ### Built-in keyhole server
 
-Every project also gets a server named `keyhole`, served by the daemon itself. Its instructions, which agents such as Claude Code read before loading any tool, say that keyhole manages the project's MCP servers: to change them, the agent calls `bootstrap` and edits `keyhole.json`, and never adds servers to `.mcp.json` or `.codex/config.toml` or runs `claude mcp add` or `codex mcp add`, which would bypass keyhole's approval and secret handling, and that it calls `status` when a server fails or is missing. It gives the agent three read-only tools:
+Every project also gets a server named `keyhole`, served by the daemon itself. Its instructions, which agents such as Claude Code read before loading any tool, say that keyhole manages the project's MCP servers: to change them, the agent calls `bootstrap` and edits `keyhole.json`, and never adds servers to `.mcp.json`, `.codex/config.toml` or `.cursor/mcp.json` or runs `claude mcp add` or `codex mcp add`, which would bypass keyhole's approval and secret handling, and that it calls `status` when a server fails or is missing. It gives the agent three read-only tools:
 
 - `bootstrap`: how to write `keyhole.json` (format, reference syntax, which providers this daemon has enabled, examples), the servers the project already has, and the workflow.
 - `status`: for when a call to one of the project's servers fails or a server is missing. For each server it gives the state and the next step: `ready`, `needs approval` (the next call asks for approval; when the last attempt found no GUI or timed out, it says so and what to do), `waiting for approval` (with the `keyhole approve <id>` to run when the request waits in the CLI queue), `denied` (N of `max_denials`; the agent should ask you before calling again), `auto-denied` (you run `keyhole approvals revoke <server>`), `provider missing`, `failing` (the sanitized error, when, and any backoff before the next try) or `name conflict`. It also shows the daemon version, the enabled providers, `approval.headless`, and when `keyhole.json` was last applied; it does not read the file, so later edits show only after `keyhole apply`.
@@ -419,7 +439,7 @@ watch_file keyhole.json
 keyhole apply -q || true
 ```
 
-A project setup script simply runs `keyhole apply` (add `--harness codex` for Codex).
+A project setup script simply runs `keyhole apply`. It writes the files of all [harnesses it finds](#which-harness); add `--harness <name>` to choose.
 
 ## Approval
 

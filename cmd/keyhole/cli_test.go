@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"github.com/keyhole-mcp/keyhole/internal/control"
 	"github.com/keyhole-mcp/keyhole/internal/daemon"
 	"github.com/keyhole-mcp/keyhole/internal/paths"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
 	"github.com/keyhole-mcp/keyhole/internal/secrets"
 	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
@@ -184,6 +187,315 @@ func TestApplyCodexWritesConfigAndWarns(t *testing.T) {
 	}
 	if !strings.Contains(errs, "warning: Codex only reads") {
 		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+func TestApplyAndRemoveCursor(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--harness", "cursor", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.project, ".cursor", "mcp.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"gh"`) {
+		t.Fatalf(".cursor/mcp.json has no gh: %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(e.project, ".mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".mcp.json: %v", err)
+	}
+	if _, _, err := e.run("remove", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"gh"`) {
+		t.Fatalf(".cursor/mcp.json still has gh: %s", b)
+	}
+}
+
+func (e *cliEnv) mkdir(name string) {
+	e.t.Helper()
+	if err := os.Mkdir(filepath.Join(e.project, name), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *cliEnv) exists(name string) bool {
+	_, err := os.Stat(filepath.Join(e.project, name))
+	return err == nil
+}
+
+func TestApplyAutoDetectsHarness(t *testing.T) {
+	for _, c := range []struct{ dir, want string }{
+		{".claude", ".mcp.json"},
+		{".codex", ".codex/config.toml"},
+		{".cursor", ".cursor/mcp.json"},
+	} {
+		t.Run(c.dir, func(t *testing.T) {
+			e := newCLIEnv(t)
+			e.startDaemon(true)
+			e.writeSpec()
+			e.mkdir(c.dir)
+			_, errs, err := e.run("apply", "--project", e.project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{".mcp.json", ".codex/config.toml", ".cursor/mcp.json"} {
+				if e.exists(f) != (f == c.want) {
+					t.Errorf("%s exists = %v", f, e.exists(f))
+				}
+			}
+			if !strings.Contains(errs, "found in the project") {
+				t.Errorf("stderr = %q", errs)
+			}
+		})
+	}
+}
+
+func TestApplyAutoFallsBackToClaudeCode(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	_, errs, err := e.run("apply", "--harness", "auto", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.exists(".mcp.json") || !strings.Contains(errs, "harness: claude-code (default, none found)") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+// read returns the content of a file in the project.
+func (e *cliEnv) read(name string) string {
+	e.t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.project, name))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (e *cliEnv) write(name, content string) {
+	e.t.Helper()
+	p := filepath.Join(e.project, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// apply runs a quiet apply that must succeed.
+func (e *cliEnv) apply(args ...string) {
+	e.t.Helper()
+	if _, errs, err := e.run(append([]string{"apply", "-q", "--project", e.project}, args...)...); err != nil {
+		e.t.Fatalf("apply %v: %v\n%s", args, err, errs)
+	}
+}
+
+func TestApplySeveralHarnesses(t *testing.T) {
+	for _, args := range [][]string{
+		{"--harness", "claude-code", "--harness", "cursor"},
+		{"--harness", "cursor,claude-code,cursor"},
+	} {
+		e := newCLIEnv(t)
+		e.startDaemon(true)
+		e.writeSpec()
+		e.apply(args...)
+		for _, f := range []string{".mcp.json", ".cursor/mcp.json"} {
+			if !strings.Contains(e.read(f), `"gh"`) {
+				t.Errorf("%v: no gh in %s", args, f)
+			}
+			if !strings.Contains(e.read(".gitignore"), "/"+f+"\n") {
+				t.Errorf("%v: %s not gitignored", args, f)
+			}
+		}
+		if e.exists(".codex") {
+			t.Errorf("%v: codex written", args)
+		}
+		// remove cleans every file.
+		if _, _, err := e.run("remove", "-q", "--project", e.project); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(e.read(".mcp.json"), `"gh"`) || strings.Contains(e.read(".cursor/mcp.json"), `"gh"`) {
+			t.Errorf("%v: entries remain after remove", args)
+		}
+	}
+}
+
+func TestApplyAutoWritesEveryDetectedHarness(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	e.write(".mcp.json", `{"mcpServers":{"mine":{"command":"x"}}}`)
+	e.mkdir(".codex")
+	_, errs, err := e.run("apply", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.read(".mcp.json"), `"gh"`) || !strings.Contains(e.read(".codex/config.toml"), "gh") || e.exists(".cursor") {
+		t.Fatal("want claude-code and codex written, not cursor")
+	}
+	if !strings.Contains(errs, "claude-code (found in the project), codex (found in the project)") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+// An apply with --harness adds to the project's harnesses, and auto keeps
+// all of them up to date, detected or not.
+func TestApplyAutoKeepsHarnesses(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	e.apply("--harness", "codex")
+	e.apply("--harness", "claude-code")
+	if err := os.RemoveAll(filepath.Join(e.project, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	e.mkdir(".cursor")
+	_, errs, err := e.run("apply", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{".mcp.json", ".codex/config.toml", ".cursor/mcp.json"} {
+		if !e.exists(f) {
+			t.Errorf("%s not written", f)
+		}
+	}
+	if !strings.Contains(errs, "codex (applied before)") || !strings.Contains(errs, "cursor (found in the project)") {
+		t.Errorf("stderr = %q", errs)
+	}
+	if _, errs, err = e.run("apply", "-q", "--project", e.project); err != nil || strings.Contains(errs, "harness") {
+		t.Errorf("quiet: stderr = %q, %v", errs, err)
+	}
+}
+
+// Names keyhole manages in one harness's file say nothing about another's.
+func TestApplyOtherHarnessKeepsForeignEntries(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	e.apply("--harness", "claude-code")
+	mine := `{"mcpServers":{"gh":{"command":"mine"}}}`
+	e.write(".cursor/mcp.json", mine)
+	before := e.read(".mcp.json")
+	_, _, err := e.run("apply", "--harness", "cursor", "--project", e.project)
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("err = %v", err)
+	}
+	if e.read(".cursor/mcp.json") != mine || e.read(".mcp.json") != before {
+		t.Fatal("a file changed")
+	}
+
+	// The failed apply does not make cursor a harness of the project.
+	st, _, err := e.run("status", "--json")
+	if err != nil || strings.Contains(st, "cursor") {
+		t.Fatalf("status = %q, %v", st, err)
+	}
+
+	// A server dropped from the spec is not deleted from the user's file.
+	if err := os.Remove(filepath.Join(e.project, "keyhole.json")); err != nil {
+		t.Fatal(err)
+	}
+	e.apply()
+	if s := e.read(".cursor/mcp.json"); !strings.Contains(s, "mine") {
+		t.Fatalf("user's entry lost: %s", s)
+	}
+}
+
+// With several harnesses, one that cannot be written leaves all untouched.
+func TestApplySeveralAllOrNothing(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	e.write(".cursor/mcp.json", "{not json")
+	_, _, err := e.run("apply", "--harness", "claude-code,codex,cursor", "--project", e.project)
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), filepath.Join(".cursor", "mcp.json")) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(err.Error(), "no harness file was changed") || !strings.Contains(err.Error(), "--harness") {
+		t.Errorf("no way out in the error: %v", err)
+	}
+	if e.exists(".mcp.json") {
+		t.Error(".mcp.json left behind")
+	}
+	// Not even the directory, or auto would find codex next time.
+	if e.exists(".codex") {
+		t.Error(".codex left behind")
+	}
+	if e.read(".cursor/mcp.json") != "{not json" {
+		t.Error("unparseable file changed")
+	}
+}
+
+func TestOutNeedsOneHarness(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	out := filepath.Join(e.project, "x.json")
+	_, _, err := e.run("apply", "--harness", "claude-code,cursor", "--out", out, "--project", e.project)
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "--out") {
+		t.Fatalf("apply err = %v", err)
+	}
+	if st, _, err := e.run("status", "--json"); err != nil || strings.Contains(st, "gh") {
+		t.Fatalf("registered anyway: %q, %v", st, err)
+	}
+	e.apply("--harness", "claude-code,cursor")
+	if _, _, err := e.run("remove", "--out", out, "--project", e.project); exitCode(err) != 1 || !strings.Contains(err.Error(), "--out") {
+		t.Fatalf("remove err = %v", err)
+	}
+	if !strings.Contains(e.read(".mcp.json"), `"gh"`) {
+		t.Fatal("entries removed")
+	}
+}
+
+// A daemon still running from before an upgrade does not report harnesses:
+// apply and remove must stop instead of losing track of the entries.
+func TestOldDaemonIsRefused(t *testing.T) {
+	e := newCLIEnv(t)
+	e.exe = "/bin/true"
+	e.writeSpec()
+	id, err := profile.ID(e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(e.dirs.SocketPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", e.dirs.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("%s %s sent to the old daemon", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":"` + id + `","harness":"claude-code","managed":["gh"]}]`))
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	for _, args := range [][]string{{"apply"}, {"apply", "--harness", "cursor"}, {"remove"}} {
+		_, _, err := e.run(append(args, "--project", e.project)...)
+		if exitCode(err) != 1 || !strings.Contains(err.Error(), "restart") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+}
+
+func TestApplyEmptyHarness(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--harness", "", "--project", e.project); exitCode(err) != 1 {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -386,14 +698,14 @@ func TestApplyGitignoreFailureWritesNoTokenFile(t *testing.T) {
 	}
 }
 
-func TestApplySetManagedFailureRollsBack(t *testing.T) {
+func TestApplySetHarnessesFailureRollsBack(t *testing.T) {
 	e := newCLIEnv(t)
 	e.startDaemon(true)
 	e.writeSpec()
-	prev := setManaged
-	setManaged = func(*control.Client, string, []string) error { return errors.New("boom") }
+	prev := setHarnesses
+	setHarnesses = func(*control.Client, string, map[string][]string) error { return errors.New("boom") }
 	_, _, err := e.run("apply", "--project", e.project)
-	setManaged = prev
+	setHarnesses = prev
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "rerun") {
 		t.Fatalf("err = %v", err)
 	}

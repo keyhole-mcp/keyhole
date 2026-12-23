@@ -132,7 +132,7 @@ func TestBuiltinStatusPendingIDMatchesAppliedSpec(t *testing.T) {
 	applyAsync := func(dir string, f spec.File) <-chan applied {
 		done := make(chan applied, 1)
 		go func() {
-			r, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: dir, Harness: "claude", Spec: f})
+			r, err := e.client.Apply(context.Background(), control.ApplyRequest{ProjectDir: dir, Spec: f})
 			done <- applied{r, err}
 		}()
 		return done

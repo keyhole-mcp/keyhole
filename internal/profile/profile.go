@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,11 +28,30 @@ type Profile struct {
 	ID         string    `json:"id"`
 	ProjectDir string    `json:"projectDir"`
 	Token      string    `json:"token"`
-	Harness    string    `json:"harness"`
 	Spec       spec.File `json:"spec"`
-	Managed    []string  `json:"managed"` // names emitted into the harness file
-	LastUsed   time.Time `json:"lastUsed"`
-	Updated    time.Time `json:"updated"`
+	// Harnesses holds the harnesses applied to the project, each with the
+	// names keyhole emitted into its file.
+	Harnesses map[string][]string `json:"harnesses"`
+	LastUsed  time.Time           `json:"lastUsed"`
+	Updated   time.Time           `json:"updated"`
+}
+
+// UnmarshalJSON also reads profiles stored before a project could have
+// several harnesses, which hold one harness name and its managed names.
+func (p *Profile) UnmarshalJSON(data []byte) error {
+	type plain Profile // without this method
+	v := struct {
+		*plain
+		Harness string   `json:"harness"`
+		Managed []string `json:"managed"`
+	}{plain: (*plain)(p)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if p.Harnesses == nil && v.Harness != "" && len(v.Managed) > 0 {
+		p.Harnesses = map[string][]string{v.Harness: v.Managed}
+	}
+	return nil
 }
 
 // ID returns "<sanitized basename>-<8 hex of sha256(realpath)>" for projectDir.
@@ -116,7 +136,13 @@ func Prunable(p Profile, now time.Time, maxAge time.Duration) bool {
 }
 
 func (p Profile) clone() Profile {
-	p.Managed = append([]string(nil), p.Managed...)
+	if p.Harnesses != nil {
+		h := make(map[string][]string, len(p.Harnesses))
+		for n, names := range p.Harnesses {
+			h[n] = append([]string(nil), names...)
+		}
+		p.Harnesses = h
+	}
 	f := spec.File{}
 	if p.Spec.MCPServers != nil {
 		f.MCPServers = make(map[string]spec.Server, len(p.Spec.MCPServers))

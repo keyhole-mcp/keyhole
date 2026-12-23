@@ -23,10 +23,10 @@ import (
 
 // fakeSvc records calls and returns scripted results.
 type fakeSvc struct {
-	mu      sync.Mutex
-	calls   []string
-	err     error
-	managed []string
+	mu        sync.Mutex
+	calls     []string
+	err       error
+	harnesses map[string][]string
 }
 
 func (f *fakeSvc) rec(s string) error {
@@ -42,7 +42,7 @@ func (f *fakeSvc) Apply(_ context.Context, id string, req control.ApplyRequest) 
 	}
 	return control.ApplyResponse{Profile: id, Servers: map[string]control.ServerStatus{
 		"a": {Status: control.StatusReady, URL: "http://x/p/" + id + "/a/mcp"},
-	}, Managed: []string{"old"}}, nil
+	}, Harnesses: map[string][]string{"codex": {"old"}}}, nil
 }
 func (f *fakeSvc) Remove(id string) error { return f.rec("remove " + id) }
 func (f *fakeSvc) List() []control.ProfileStatus {
@@ -61,11 +61,11 @@ func (f *fakeSvc) Approvals() control.ApprovalsResponse {
 func (f *fakeSvc) Revoke(p, s string) error { return f.rec("revoke " + p + " " + s) }
 func (f *fakeSvc) Approve(id string) error  { return f.rec("approve " + id) }
 func (f *fakeSvc) Deny(id string) error     { return f.rec("deny " + id) }
-func (f *fakeSvc) SetManaged(id string, names []string) error {
+func (f *fakeSvc) SetHarnesses(id string, managed map[string][]string) error {
 	f.mu.Lock()
-	f.managed = names
+	f.harnesses = managed
 	f.mu.Unlock()
-	return f.rec("managed " + id)
+	return f.rec("harnesses " + id)
 }
 func (f *fakeSvc) Prune() ([]string, error) { return []string{"gone-1"}, f.rec("prune") }
 func (f *fakeSvc) AckEvents(upTo uint64)    { _ = f.rec("ack " + strconv.FormatUint(upTo, 10)) }
@@ -255,7 +255,7 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Servers["a"].Status != control.StatusReady || len(resp.Managed) != 1 {
+	if resp.Servers["a"].Status != control.StatusReady || len(resp.Harnesses["codex"]) != 1 {
 		t.Fatalf("apply resp %+v", resp)
 	}
 	must := func(err error) {
@@ -279,7 +279,7 @@ func TestRoutes(t *testing.T) {
 	must(c.Revoke("p-1", "srv"))
 	must(c.Approve("abcd"))
 	must(c.Deny("abcd"))
-	must(c.SetManaged("p-1", []string{"a", "b"}))
+	must(c.SetHarnesses("p-1", map[string][]string{"codex": {"a", "b"}}))
 	removed, err := c.Prune()
 	must(err)
 	if len(removed) != 1 || removed[0] != "gone-1" {
@@ -290,14 +290,14 @@ func TestRoutes(t *testing.T) {
 	if len(svc.calls) < 10 || !strings.HasPrefix(svc.calls[0], "apply ") || svc.calls[0] == "apply  " {
 		t.Fatalf("calls %q", svc.calls)
 	}
-	want := []string{"remove p-1", "status", "flush", "approvals", "revoke p-1 srv", "approve abcd", "deny abcd", "managed p-1", "prune"}
+	want := []string{"remove p-1", "status", "flush", "approvals", "revoke p-1 srv", "approve abcd", "deny abcd", "harnesses p-1", "prune"}
 	for i, w := range want {
 		if svc.calls[i+1] != w {
 			t.Fatalf("call %d = %q, want %q (all %q)", i+1, svc.calls[i+1], w, svc.calls)
 		}
 	}
-	if strings.Join(svc.managed, ",") != "a,b" {
-		t.Fatalf("managed %v", svc.managed)
+	if strings.Join(svc.harnesses["codex"], ",") != "a,b" {
+		t.Fatalf("harnesses %v", svc.harnesses)
 	}
 }
 
@@ -358,7 +358,7 @@ func TestBadBodies(t *testing.T) {
 	if code, _ := rawDo(t, p, "PUT", "/v1/profiles/p-1", `{"bogus":1}`); code != 400 {
 		t.Errorf("unknown field: %d", code)
 	}
-	if code, _ := rawDo(t, p, "PUT", "/v1/profiles/p-1/managed", `not json`); code != 400 {
+	if code, _ := rawDo(t, p, "PUT", "/v1/profiles/p-1/harnesses", `not json`); code != 400 {
 		t.Errorf("bad json: %d", code)
 	}
 }
