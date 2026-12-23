@@ -397,8 +397,9 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 
 ### Harness emitters
 
-`internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
+`internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Detect`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
 
+- `Detect(projectDir)`: the registered emitters whose own `Detect` recognizes the project: `.claude/` or `.mcp.json` (Claude Code), `.codex/` (Codex), `.cursor/` (Cursor). `keyhole apply --harness auto`, the default, takes the harness stored in the project's profile, else the single detected one, else `claude-code`; several detected ones are an error before anything is registered or written. The daemon only ever gets the chosen name.
 - `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced (for `keyhole`, the built-in server's name, the message says so); unparseable files are left untouched.
 - `WriteMCPServersJSON`: `Merge` into the `mcpServers` object of a JSON file, for the Claude Code and Cursor emitters. Other content is kept, but not key order; a file that is not a single JSON object is an error.
 - `WriteFileAtomic`: temp + rename, file 0600, dir 0700, no rewrite when identical.

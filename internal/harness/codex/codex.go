@@ -29,6 +29,11 @@ func (emitter) Warnings() []string {
 	return []string{"Codex only reads .codex/config.toml in trusted projects."}
 }
 
+// Detect implements harness.Emitter.
+func (emitter) Detect(projectDir string) bool {
+	return harness.IsDir(filepath.Join(projectDir, ".codex"))
+}
+
 func (emitter) Write(path string, entries []harness.Entry, prev []string, force bool) ([]string, error) {
 	root := map[string]any{}
 	data, err := os.ReadFile(path)

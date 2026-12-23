@@ -133,7 +133,7 @@ Update this section whenever a package or directory is added or removed.
 
 ## How to add a harness emitter
 
-1. Create `internal/harness/<name>/` implementing the `Emitter` interface from `internal/harness`.
+1. Create `internal/harness/<name>/` implementing the `Emitter` interface from `internal/harness`. `Detect` holds the rule by which `--harness auto` recognizes the harness in a project; any cheap, read-only check will do.
 2. The emitted file contains only localhost URLs and the endpoint token, never secrets; the client gitignores it.
 3. Register it, add golden-file tests, and add a `--harness` value in `cmd/keyhole`.
 4. Update `documentation/architecture.md` and `README.md`.

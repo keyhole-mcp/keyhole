@@ -216,6 +216,116 @@ func TestApplyAndRemoveCursor(t *testing.T) {
 	}
 }
 
+func (e *cliEnv) mkdir(name string) {
+	e.t.Helper()
+	if err := os.Mkdir(filepath.Join(e.project, name), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *cliEnv) exists(name string) bool {
+	_, err := os.Stat(filepath.Join(e.project, name))
+	return err == nil
+}
+
+func TestApplyAutoDetectsHarness(t *testing.T) {
+	for _, c := range []struct{ dir, want string }{
+		{".claude", ".mcp.json"},
+		{".codex", ".codex/config.toml"},
+		{".cursor", ".cursor/mcp.json"},
+	} {
+		t.Run(c.dir, func(t *testing.T) {
+			e := newCLIEnv(t)
+			e.startDaemon(true)
+			e.writeSpec()
+			e.mkdir(c.dir)
+			_, errs, err := e.run("apply", "--project", e.project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{".mcp.json", ".codex/config.toml", ".cursor/mcp.json"} {
+				if e.exists(f) != (f == c.want) {
+					t.Errorf("%s exists = %v", f, e.exists(f))
+				}
+			}
+			if !strings.Contains(errs, "found in the project") {
+				t.Errorf("stderr = %q", errs)
+			}
+		})
+	}
+}
+
+func TestApplyAutoFallsBackToClaudeCode(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	_, errs, err := e.run("apply", "--harness", "auto", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.exists(".mcp.json") || !strings.Contains(errs, "harness: claude-code (none found in the project") {
+		t.Fatalf("stderr = %q", errs)
+	}
+}
+
+func TestApplyAutoAmbiguous(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	e.mkdir(".claude")
+	e.mkdir(".cursor")
+	_, _, err := e.run("apply", "-q", "--project", e.project)
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "claude-code, cursor") || !strings.Contains(err.Error(), "--harness") {
+		t.Fatalf("err = %v", err)
+	}
+	if e.exists(".mcp.json") || e.exists(".cursor/mcp.json") {
+		t.Fatal("harness file written")
+	}
+	// Nothing was registered either.
+	if st, _, err := e.run("status", "--json"); err != nil || strings.Contains(st, "gh") {
+		t.Fatalf("status = %q, %v", st, err)
+	}
+
+	// An explicit choice is remembered.
+	if _, _, err := e.run("apply", "--harness", "cursor", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("apply", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if e.exists(".mcp.json") || !e.exists(".cursor/mcp.json") {
+		t.Fatal("auto did not keep the harness chosen before")
+	}
+}
+
+// A harness directory that appears later must not move the project to
+// another harness.
+func TestApplyAutoKeepsLastHarness(t *testing.T) {
+	e := newCLIEnv(t)
+	e.startDaemon(true)
+	e.writeSpec()
+	if _, _, err := e.run("apply", "--harness", "codex", "--project", e.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(e.project, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	e.mkdir(".cursor")
+	_, errs, err := e.run("apply", "--project", e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.exists(".codex/config.toml") || e.exists(".cursor/mcp.json") {
+		t.Fatal("harness changed")
+	}
+	if !strings.Contains(errs, "harness: codex (used by the last apply") {
+		t.Fatalf("stderr = %q", errs)
+	}
+	if _, errs, err = e.run("apply", "-q", "--project", e.project); err != nil || strings.Contains(errs, "harness:") {
+		t.Fatalf("quiet: stderr = %q, %v", errs, err)
+	}
+}
+
 func TestApplyForeignEntryExit1(t *testing.T) {
 	e := newCLIEnv(t)
 	e.startDaemon(true)

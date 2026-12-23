@@ -1,6 +1,6 @@
 # 0011. Harness emitters
 
-Status: Accepted
+Status: Accepted, amended by 0029
 
 ## Context
 

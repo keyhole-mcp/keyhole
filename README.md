@@ -67,7 +67,7 @@ A project with two authenticated servers: GitHub's MCP server run locally with a
 6. **Apply it and start the harness** ([Usage](#usage)):
 
    ```
-   keyhole apply                   # Codex: --harness codex, Cursor: --harness cursor
+   keyhole apply                   # picks the harness; to choose: --harness codex
    MCP_TIMEOUT=90000 claude
    ```
 
@@ -346,7 +346,7 @@ Everyone who clones the project resolves the same references against their own p
 ## Usage
 
 ```
-keyhole apply [--harness claude-code|codex|cursor] [--in keyhole.json] [--out path] [--force] [-q]
+keyhole apply [--harness auto|claude-code|codex|cursor] [--in keyhole.json] [--out path] [--force] [-q]
 keyhole remove [--out path]
 keyhole status [--flush-secrets] [--json] [--ack]
 keyhole prune
@@ -370,7 +370,7 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 
 **`apply` output.** One line per server: `✓ name url`, `✗ name denied` or `✗ name error: ...`. A server fails with `error` when the daemon cannot find or read its command, or when it uses a reference whose provider is not enabled. Exit code: `0` all ready, `2` some denied or failed, `1` hard error. Warnings go to stderr, even with `-q`, and do not change the exit code; read them, since one says git tracks the harness file and its endpoint token.
 
-**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. That includes a hand-written entry named `keyhole`, the name of the built-in server: remove it, or pass `--force` to replace it. `--harness` picks the format and `--out` the path. Before writing, `apply` makes git ignore the file:
+**Harness files.** `apply` merges into an existing file and keeps unrelated entries. It refuses to overwrite an entry it did not write unless you pass `--force`. That includes a hand-written entry named `keyhole`, the name of the built-in server: remove it, or pass `--force` to replace it. `--harness` picks the format and `--out` the path ([which harness](#which-harness)). Before writing, `apply` makes git ignore the file:
 
 - inside the project: an entry in the project's `.gitignore`;
 - outside the project, in another git repository: an entry in that repository's `.git/info/exclude`, which is local to that clone and never committed;
@@ -379,6 +379,16 @@ All commands except `secret` and `service` talk to the running daemon. Most take
 If the project's `.gitignore` cannot be updated, `apply` writes nothing. Outside the project, any problem (git refuses the repository, a `!` rule in its `.gitignore` overrides the exclude) is a warning. `apply` also warns when git tracks the harness file.
 
 **Profiles and endpoints.** Each project directory gets a profile, `<project>-<hash>`. Each server is served at `http://127.0.0.1:7317/p/<profile>/<server>/mcp` (`127.0.0.1:7317` is the default `listen`) with a bearer token. URLs and tokens survive daemon restarts; moving the project directory creates a new endpoint. Servers start on the first request, stop after `backend_idle` and restart with backoff after a crash.
+
+### Which harness
+
+By default (`--harness auto`) `apply` chooses the harness and says on stderr which one and why (not with `-q`):
+
+1. The harness of the project's last `apply`, so a project never changes harness by itself.
+2. Otherwise the one it finds in the project directory: `.claude/` or `.mcp.json` for Claude Code, `.codex/` for Codex, `.cursor/` for Cursor. If it finds several, it writes nothing and asks you to choose.
+3. Otherwise Claude Code.
+
+`--harness claude-code`, `codex` or `cursor` chooses one, and later applies keep it. Each project has one harness at a time; after a change, entries in the previous harness's file stay until you delete them.
 
 ### Claude Code
 
@@ -427,7 +437,7 @@ watch_file keyhole.json
 keyhole apply -q || true
 ```
 
-A project setup script simply runs `keyhole apply` (add `--harness codex` for Codex or `--harness cursor` for Cursor).
+A project setup script simply runs `keyhole apply`. Add `--harness <name>` if the project is set up for [several harnesses](#which-harness).
 
 ## Approval
 

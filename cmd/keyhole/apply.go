@@ -12,7 +12,13 @@ import (
 
 	"github.com/keyhole-mcp/keyhole/internal/control"
 	"github.com/keyhole-mcp/keyhole/internal/harness"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
 	"github.com/keyhole-mcp/keyhole/internal/spec"
+)
+
+const (
+	harnessAuto     = "auto"        // --harness value: let autoHarness choose
+	harnessFallback = "claude-code" // when nothing in the project tells
 )
 
 func newApplyCmd() *cobra.Command {
@@ -31,7 +37,7 @@ func newApplyCmd() *cobra.Command {
 		},
 	}
 	cf.add(cmd, true)
-	cmd.Flags().StringVar(&hname, "harness", "claude-code", "harness to write: claude-code, codex or cursor")
+	cmd.Flags().StringVar(&hname, "harness", harnessAuto, "harness to write: claude-code, codex, cursor, or auto (the one of the last apply, else the one found in the project, else claude-code)")
 	cmd.Flags().StringVar(&in, "in", "", "spec file (default: <project>/keyhole.json; if that is missing, the project has no servers besides keyhole)")
 	cmd.Flags().StringVar(&out, "out", "", "harness config file to write (default: the harness's project file)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite entries not managed by keyhole")
@@ -43,9 +49,11 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	if err != nil {
 		return err
 	}
-	em, err := harness.Get(hname)
-	if err != nil {
-		return err
+	var em harness.Emitter
+	if hname != harnessAuto {
+		if em, err = harness.Get(hname); err != nil {
+			return err
+		}
 	}
 	defaulted := in == ""
 	if defaulted {
@@ -72,7 +80,16 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 	if err != nil {
 		return err
 	}
-	resp, err := c.Apply(cmd.Context(), control.ApplyRequest{ProjectDir: project, Harness: hname, Spec: f})
+	if em == nil {
+		var why string
+		if em, why, err = autoHarness(c, project); err != nil {
+			return err
+		}
+		if !cf.quiet {
+			fmt.Fprintf(cmd.ErrOrStderr(), "harness: %s (%s; choose with --harness)\n", em.Name(), why)
+		}
+	}
+	resp, err := c.Apply(cmd.Context(), control.ApplyRequest{ProjectDir: project, Harness: em.Name(), Spec: f})
 	if err != nil {
 		return err
 	}
@@ -138,6 +155,42 @@ func runApply(cmd *cobra.Command, cf clientFlags, hname, in, out string, force b
 		return &exitError{code: 2}
 	}
 	return nil
+}
+
+// autoHarness chooses the harness for project and says why. The harness of
+// the last apply wins over detection: the profile's managed names belong to
+// that harness's file, and a directory that appears later (a teammate commits
+// .cursor/) must not move the project.
+func autoHarness(c *control.Client, project string) (em harness.Emitter, why string, err error) {
+	id, err := profile.ID(project)
+	if err != nil {
+		return nil, "", err
+	}
+	list, err := c.List()
+	if err != nil {
+		return nil, "", err
+	}
+	for _, p := range list {
+		if p.ID != id {
+			continue
+		}
+		if em, err := harness.Get(p.Harness); err == nil {
+			return em, "used by the last apply", nil
+		}
+	}
+	found := harness.Detect(project)
+	switch len(found) {
+	case 0:
+		em, err := harness.Get(harnessFallback)
+		return em, "none found in the project", err
+	case 1:
+		return found[0], "found in the project", nil
+	}
+	names := make([]string, len(found))
+	for i, e := range found {
+		names[i] = e.Name()
+	}
+	return nil, "", fmt.Errorf("the project is set up for several harnesses (%s): choose one with --harness; later applies keep it", strings.Join(names, ", "))
 }
 
 // setManaged records the emitted names; tests replace it.

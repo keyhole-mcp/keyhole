@@ -14,7 +14,7 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0008](0008-per-profile-endpoints.md) | Per-profile endpoints, bearer token, Host/Origin checks, dual handler routing | Accepted |
 | [0009](0009-client-daemon-control-socket.md) | Single-binary client and daemon over a peer-checked Unix socket | Accepted |
 | [0010](0010-lazy-start-and-prune.md) | Lazy backend start and profile pruning | Accepted, amended by [0016](0016-oauth-sign-in-through-approval-gate.md) |
-| [0011](0011-harness-emitters.md) | Harness emitters: merge, gitignore, foreign-entry protection | Accepted |
+| [0011](0011-harness-emitters.md) | Harness emitters: merge, gitignore, foreign-entry protection | Accepted, amended by [0029](0029-harness-detection.md) |
 | [0012](0012-harden-daemon-memory.md) | Harden daemon memory: non-dumpable, deny attach, no core dumps | Accepted |
 | [0013](0013-vendor-dependencies.md) | Vendor Go dependencies | Accepted |
 | [0014](0014-pinned-ci-supply-chain.md) | Pinned CI supply chain: SHA-pinned actions, lockfile-pinned release tooling, toolchain directive | Accepted, amended by [0024](0024-public-repository-supply-chain.md) |
@@ -32,3 +32,4 @@ ADRs use the format in [0000-template.md](0000-template.md). Once an ADR is on `
 | [0026](0026-desktop-notifications-for-security-events.md) | Desktop notifications for security events | Accepted |
 | [0027](0027-approval-dialog-markup.md) | Approval dialog rendered with escaped markup | Accepted |
 | [0028](0028-one-macos-job-and-runner-reruns.md) | One macOS job per CI run, automatic re-runs when no runner is free | Accepted |
+| [0029](0029-harness-detection.md) | Harness chosen from the last apply, then by detection | Accepted |

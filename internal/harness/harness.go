@@ -26,6 +26,10 @@ type Entry struct {
 type Emitter interface {
 	Name() string
 	DefaultPath(projectDir string) string
+	// Detect reports whether the project in projectDir is set up for this
+	// harness. The rule is the emitter's own (a directory, a file, its
+	// content); it must be cheap, change nothing and not use the network.
+	Detect(projectDir string) bool
 	// Write merges entries into the file at path. Entries named in
 	// previouslyManaged are replaced; previously managed names absent from
 	// entries are removed. It returns the sorted names now managed.
@@ -86,6 +90,37 @@ func Get(name string) (Emitter, error) {
 	}
 	sort.Strings(names)
 	return nil, fmt.Errorf("unknown harness %q (available: %v)", name, names)
+}
+
+// Detect returns the registered emitters that recognize the project in
+// projectDir, sorted by name.
+func Detect(projectDir string) []Emitter {
+	mu.Lock()
+	all := make([]Emitter, 0, len(registry))
+	for _, e := range registry {
+		all = append(all, e)
+	}
+	mu.Unlock()
+	var found []Emitter
+	for _, e := range all {
+		if e.Detect(projectDir) {
+			found = append(found, e)
+		}
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Name() < found[j].Name() })
+	return found
+}
+
+// IsDir reports whether path is a directory; a helper for Detect rules.
+func IsDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
+// IsFile reports whether path is a regular file; a helper for Detect rules.
+func IsFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // Merge applies entries to servers (the harness's server table) in place:
