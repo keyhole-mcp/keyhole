@@ -483,6 +483,15 @@ func TestSetHarnessesReturnedOnApply(t *testing.T) {
 	if strings.Join(r.Harnesses["codex"], ",") != "srv,old" || strings.Join(r.Harnesses["cursor"], ",") != "srv" {
 		t.Fatalf("harnesses %v", r.Harnesses)
 	}
+	// Harnesses not named keep their names: overlapping applies of different
+	// harnesses must not lose one.
+	if err := e.client.SetHarnesses(r.Profile, map[string][]string{"cursor": {"new"}}); err != nil {
+		t.Fatal(err)
+	}
+	r = e.apply(e.spec(nil))
+	if strings.Join(r.Harnesses["codex"], ",") != "srv,old" || strings.Join(r.Harnesses["cursor"], ",") != "new" {
+		t.Fatalf("harnesses %v", r.Harnesses)
+	}
 	var ce *control.Error
 	if err := e.client.SetHarnesses("nope-00000000", nil); !errors.As(err, &ce) || ce.Code != 404 {
 		t.Fatalf("unknown profile: %v", err)

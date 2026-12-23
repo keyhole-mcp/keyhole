@@ -388,9 +388,9 @@ By default (`--harness auto`) `apply` writes the file of every harness that appl
 - those it finds in the project directory: `.claude/` or `.mcp.json` for Claude Code, `.codex/` for Codex, `.cursor/` for Cursor;
 - Claude Code, if there is none of either.
 
-To choose, name one or more: `--harness cursor`, `--harness claude-code,codex`, or repeat the flag. That writes only those files; harnesses applied before stay registered, and the next `auto` updates them too. To drop one, run `keyhole remove` and apply again with `--harness`, and keep naming the harnesses if the project has the directory of one you do not want.
+To choose, name one or more: `--harness cursor`, `--harness claude-code,codex`, or repeat the flag. That writes only those files; harnesses applied before stay registered, and the next `auto` updates them too. To drop one, run `keyhole remove` and apply again with `--harness`. `auto` would pick up a harness whose directory (or `.mcp.json`, which `remove` cleans but does not delete) is still there, so keep naming the ones you want.
 
-All harnesses of a project share its endpoints, token, approvals and running servers. `apply` writes all the files or none: when one cannot be written (an entry it did not write, a file it cannot parse), the others stay as they were. `--out` needs a single harness; the path does not influence which one `auto` chooses.
+All harnesses of a project share its endpoints, token, approvals and running servers. `apply` writes all the files or none: when one cannot be written (an entry it did not write, a file it cannot parse), the others stay as they were; name the others with `--harness` to go on without it. `--force` applies to every file written. `--out` needs a single harness; the path does not influence which one `auto` chooses.
 
 Generated harness files are ignored by git (and `apply` warns when git tracks one). They contain only localhost URLs and the endpoint token. Only `keyhole.json` is committed.
 

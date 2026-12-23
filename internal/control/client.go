@@ -47,8 +47,8 @@ func (c *Client) Apply(ctx context.Context, req ApplyRequest) (ApplyResponse, er
 	return resp, err
 }
 
-// SetHarnesses records the project's harnesses, each with the server names
-// emitted into its file. It replaces what was recorded before.
+// SetHarnesses records, by harness, the server names emitted into its file.
+// Harnesses not in managed keep their names.
 func (c *Client) SetHarnesses(id string, managed map[string][]string) error {
 	if managed == nil {
 		managed = map[string][]string{}

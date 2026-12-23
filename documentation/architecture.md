@@ -50,7 +50,7 @@ sequenceDiagram
   participant U as user (dialog)
   participant S as profile store
   C->>C: read keyhole.json (none: no servers), validate
-  C->>D: GET /v1/profiles (harnesses applied before; only for --harness auto)
+  C->>D: GET /v1/profiles (harnesses applied before)
   C->>D: PUT /v1/profiles/{id} (project dir, spec)
   D->>D: validate (400), canonicalize project dir (409 if the id belongs to another dir), diff against stored spec
   loop each local server and each server with references
@@ -326,7 +326,7 @@ The server's `instructions` (`builtin.Instructions`, in the initialize result, w
 | Route | Purpose |
 | --- | --- |
 | `PUT /v1/profiles/{id}` | Apply; `id` must be the profile id of `projectDir`. |
-| `PUT /v1/profiles/{id}/harnesses` | JSON object: harness name to the names emitted into its file. Replaces the stored one. |
+| `PUT /v1/profiles/{id}/harnesses` | JSON object: harness name to the names emitted into its file. Harnesses not in it keep their names. |
 | `DELETE /v1/profiles/{id}` | Remove a profile. |
 | `GET /v1/profiles` | List profiles. |
 | `GET /v1/status` | Profiles, backends, providers, pending approvals, unacknowledged security events and the number dropped. |
@@ -387,7 +387,7 @@ Apply follows the [Apply flow](#apply-flow). Details the diagram leaves out:
 - Remote servers without references skip the gate. Server status is `ready`, `denied` (also when auto-denied), or `error` with the message.
 - Every server gets `http://<listen>/p/<id>/<name>/mcp` and `Authorization: Bearer <token>`, a denied one too.
 
-Prune runs at start, hourly and on request. It removes profiles whose project dir is gone or that were unused for `prune_after`: close endpoints, stop backends, delete. Mutations (apply, remove, managed, prune) are refused with 503 once shutdown begins.
+Prune runs at start, hourly and on request. It removes profiles whose project dir is gone or that were unused for `prune_after`: close endpoints, stop backends, delete. Mutations (apply, remove, harnesses, prune) are refused with 503 once shutdown begins.
 
 ### Hardening and service
 
@@ -401,7 +401,7 @@ Prune runs at start, hourly and on request. It removes profiles whose project di
 `internal/harness`: `Emitter` interface (`Name`, `DefaultPath`, `Detect`, `Write`), registry (`Register`/`Get`; emitter packages register in `init`, so callers import them for side effects), optional `Warner`, and shared helpers. Emitted files contain only localhost URLs and the endpoint token.
 
 - `Detect(projectDir)`: the registered emitters whose own `Detect` recognizes the project: `.claude/` or `.mcp.json` (Claude Code), `.codex/` (Codex), `.cursor/` (Cursor). `keyhole apply --harness auto`, the default, writes those and the ones stored in the project's profile, or `claude-code` when there is none of either. The client resolves this; the daemon only stores harness names.
-- `apply` and `remove` change all chosen files or none (`cmd/keyhole/harness.go`): an error, also from recording the names, restores the files already written. Harnesses not chosen keep their stored names.
+- `apply` and `remove` change all chosen files or none (`cmd/keyhole/harness.go`): an error, also from recording the names, restores the files already written. Harnesses not chosen keep their stored names. Both commands refuse a daemon that does not report `harnesses`, one still running from before an upgrade.
 - `Merge`: name validation, foreign-entry check, stale managed removal. A name present in the file but not managed by keyhole yields `ErrForeignEntry` unless forced or its `url` is the endpoint about to be written (for `keyhole`, the built-in server's name, the message says so); unparseable files are left untouched.
 - `WriteMCPServersJSON`: `Merge` into the `mcpServers` object of a JSON file, for the Claude Code and Cursor emitters. Other content is kept, but not key order; a file that is not a single JSON object is an error.
 - `WriteFileAtomic`: temp + rename, file 0600, dir 0700, no rewrite when identical.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -556,7 +557,10 @@ func (d *daemon) SetHarnesses(id string, managed map[string][]string) error {
 	if !ok {
 		return control.Errorf(http.StatusNotFound, "no profile %q", id)
 	}
-	p.Harnesses = managed // Put stores a copy
+	if p.Harnesses == nil {
+		p.Harnesses = map[string][]string{}
+	}
+	maps.Copy(p.Harnesses, managed) // p is a copy, and Put stores another
 	if err := d.store.Put(p); err != nil {
 		return fmt.Errorf("store profile: %w", err)
 	}
@@ -605,6 +609,9 @@ func (d *daemon) List() []control.ProfileStatus {
 	out := make([]control.ProfileStatus, 0, len(ps))
 	for _, p := range ps {
 		names := sortedNames(p.Spec)
+		if p.Harnesses == nil {
+			p.Harnesses = map[string][]string{} // null would mean a daemon that does not know harnesses
+		}
 		out = append(out, control.ProfileStatus{
 			ID: p.ID, ProjectDir: p.ProjectDir, Servers: names,
 			Harnesses: p.Harnesses, LastUsed: p.LastUsed, Updated: p.Updated,

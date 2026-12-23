@@ -35,7 +35,9 @@ func checkHarnessNames(names []string) error {
 	return nil
 }
 
-// findProfile returns the stored profile of project, or nil.
+// findProfile returns the stored profile of project, or nil. It fails when
+// the daemon does not report harnesses: one still running from before an
+// upgrade would lose the names keyhole manages.
 func findProfile(c *control.Client, project string) (*control.ProfileStatus, error) {
 	id, err := profile.ID(project)
 	if err != nil {
@@ -47,6 +49,9 @@ func findProfile(c *control.Client, project string) (*control.ProfileStatus, err
 	}
 	for i := range list {
 		if list[i].ID == id {
+			if list[i].Harnesses == nil {
+				return nil, errors.New("the running keyhole daemon is older than this command: restart it (keyhole service install, or rerun keyhole daemon), then try again")
+			}
 			return &list[i], nil
 		}
 	}
@@ -58,14 +63,14 @@ func findProfile(c *control.Client, project string) (*control.ProfileStatus, err
 // the project before and every one found in it, or the default if there is
 // none; note then says what it chose and why.
 func chooseHarnesses(c *control.Client, project string, names []string) (ems []harness.Emitter, note string, err error) {
+	p, err := findProfile(c, project) // also when unused below: it refuses an old daemon
+	if err != nil {
+		return nil, "", err
+	}
 	why := map[string]string{} // harness name -> reason, "" when named
 	if slices.Contains(names, harnessAuto) {
 		for _, em := range harness.Detect(project) {
 			why[em.Name()] = "found in the project"
-		}
-		p, err := findProfile(c, project)
-		if err != nil {
-			return nil, "", err
 		}
 		if p != nil {
 			for n := range p.Harnesses {

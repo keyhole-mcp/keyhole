@@ -112,17 +112,14 @@ func runApply(cmd *cobra.Command, cf clientFlags, harnesses []string, in, out st
 	}
 	managed, undo, err := writeHarnessFiles(files, entries, force)
 	if err != nil {
-		return err
-	}
-	// Harnesses not written now keep their names.
-	for n, names := range resp.Harnesses {
-		if _, ok := managed[n]; !ok {
-			managed[n] = names
+		if len(files) > 1 {
+			return fmt.Errorf("%w (no harness file was changed; to leave a harness out, name the others with --harness)", err)
 		}
+		return err
 	}
 	if err := setHarnesses(c, resp.Profile, managed); err != nil {
 		undo()
-		return fmt.Errorf("record managed entries with the daemon: %w (the harness files were restored; if keyhole was just upgraded, restart the daemon, then rerun keyhole apply)", err)
+		return fmt.Errorf("record managed entries with the daemon: %w (the harness files were restored; rerun keyhole apply)", err)
 	}
 	for _, em := range ems {
 		if w, ok := em.(harness.Warner); ok {

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"github.com/keyhole-mcp/keyhole/internal/control"
 	"github.com/keyhole-mcp/keyhole/internal/daemon"
 	"github.com/keyhole-mcp/keyhole/internal/paths"
+	"github.com/keyhole-mcp/keyhole/internal/profile"
 	"github.com/keyhole-mcp/keyhole/internal/secrets"
 	"github.com/keyhole-mcp/keyhole/internal/testutil"
 )
@@ -417,6 +420,9 @@ func TestApplySeveralAllOrNothing(t *testing.T) {
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), filepath.Join(".cursor", "mcp.json")) {
 		t.Fatalf("err = %v", err)
 	}
+	if !strings.Contains(err.Error(), "no harness file was changed") || !strings.Contains(err.Error(), "--harness") {
+		t.Errorf("no way out in the error: %v", err)
+	}
 	if e.exists(".mcp.json") {
 		t.Error(".mcp.json left behind")
 	}
@@ -447,6 +453,40 @@ func TestOutNeedsOneHarness(t *testing.T) {
 	}
 	if !strings.Contains(e.read(".mcp.json"), `"gh"`) {
 		t.Fatal("entries removed")
+	}
+}
+
+// A daemon still running from before an upgrade does not report harnesses:
+// apply and remove must stop instead of losing track of the entries.
+func TestOldDaemonIsRefused(t *testing.T) {
+	e := newCLIEnv(t)
+	e.exe = "/bin/true"
+	e.writeSpec()
+	id, err := profile.ID(e.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(e.dirs.SocketPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", e.dirs.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("%s %s sent to the old daemon", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":"` + id + `","harness":"claude-code","managed":["gh"]}]`))
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	for _, args := range [][]string{{"apply"}, {"apply", "--harness", "cursor"}, {"remove"}} {
+		_, _, err := e.run(append(args, "--project", e.project)...)
+		if exitCode(err) != 1 || !strings.Contains(err.Error(), "restart") {
+			t.Errorf("%v: err = %v", args, err)
+		}
 	}
 }
 
