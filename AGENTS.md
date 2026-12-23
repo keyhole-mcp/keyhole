@@ -129,7 +129,7 @@ Update this section whenever a package or directory is added or removed.
 1. Create `internal/secrets/<name>/` implementing the provider interface from `internal/secrets`; return `secrets.Value`, never `string`.
 2. Register its reference scheme (`<name>` in `${<name>:ref}`) with the substitution registry.
 3. Add unit tests (fake backend) plus a `manual`-tagged test for the real service.
-4. If the provider resolves whole sets for `envFrom` (`secrets.SetProvider`), add its scheme to `spec.SetSchemes`; either way, add a `sets_test.go` like `internal/secrets/keyring/sets_test.go`, which fails when the two disagree.
+4. For each scheme the package registers whose provider resolves whole sets for `envFrom` (`secrets.SetProvider`), add the scheme to `spec.SetSchemes`. Either way, add a `sets_test.go` covering every provider the package registers, like `internal/secrets/keyring/sets_test.go` (one provider) or `internal/secrets/onepassword/sets_test.go` (several); it fails when a provider and `SetSchemes` disagree.
 5. Update `documentation/architecture.md` and `README.md`; add an ADR if the choice is significant.
 
 ## How to add a harness emitter
