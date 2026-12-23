@@ -181,7 +181,7 @@ Still exposed: root, backend environments (sandbox tier), swap (use encrypted sw
 - `internal/paths`: platform config, state and runtime directories.
 - `internal/config`: daemon TOML config with defaults and validation. `[notifications] desktop` (default true) turns desktop notifications for security events on or off; the event list and log lines stay either way.
 - `internal/subst`: parses and expands `${scheme:ref}` secret references (single pass, `$${` escape).
-- `internal/spec`: `keyhole.json` model (parse, validate, canonical hash of the unresolved spec) and `Resolve`, which expands references and builds the child environment (allowlisted daemon env, then `envFrom`, then `env`). `Resolved` prints only a secret-free summary.
+- `internal/spec`: `keyhole.json` model (parse, validate, canonical hash of the unresolved spec) and `Resolve`, which expands references and builds the child environment (allowlisted daemon env, then `envFrom`, then `env`). `envFrom` accepts only the schemes in `SetSchemes` (`op-env`), whose providers resolve whole sets (`secrets.SetProvider`); a test in each provider package keeps the two in step. `Resolved` prints only a secret-free summary.
 
 ### Secrets
 
