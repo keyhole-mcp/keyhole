@@ -71,6 +71,21 @@ func TestValidateTypeInference(t *testing.T) {
 	}
 }
 
+// Only op-env provides sets; another known scheme in envFrom would pass
+// apply and fail only when the server starts.
+func TestValidateEnvFromNeedsSetScheme(t *testing.T) {
+	for _, e := range []string{"keyring:acct", "op:op://V/I/f"} {
+		f := File{MCPServers: map[string]Server{"s": {Command: "x", EnvFrom: []string{e}}}}
+		err := f.Validate()
+		if err == nil || !strings.Contains(err.Error(), "op-env") {
+			t.Errorf("envFrom %q: err = %v; want an error naming op-env", e, err)
+		}
+		if _, perr := ParseEnvFrom(e); perr == nil {
+			t.Errorf("ParseEnvFrom(%q) succeeded", e)
+		}
+	}
+}
+
 func TestRefs(t *testing.T) {
 	s := Server{Command: "c", Args: []string{"${keyring:a}"}, Env: map[string]string{"K": "${op://V/I/f}"},
 		EnvFrom: []string{"op-env:E"}, Cwd: "${keyring:a}"}

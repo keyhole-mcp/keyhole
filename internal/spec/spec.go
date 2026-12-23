@@ -162,7 +162,12 @@ func ValidEnvKey(k string) bool {
 	return k != "" && !strings.ContainsAny(k, "=\x00")
 }
 
-// ParseEnvFrom parses an envFrom entry "<scheme>:<ref>".
+// SetSchemes lists the reference schemes whose providers resolve a whole set
+// of variables (secrets.SetProvider), the only ones envFrom accepts.
+var SetSchemes = []string{"op-env"}
+
+// ParseEnvFrom parses an envFrom entry "<scheme>:<ref>"; scheme must be one
+// of SetSchemes.
 func ParseEnvFrom(e string) (subst.Ref, error) {
 	scheme, ref, ok := strings.Cut(e, ":")
 	if !ok || ref == "" {
@@ -170,6 +175,10 @@ func ParseEnvFrom(e string) (subst.Ref, error) {
 	}
 	if !slices.Contains(subst.KnownSchemes, scheme) {
 		return subst.Ref{}, fmt.Errorf("envFrom %q: unknown scheme %q", e, scheme)
+	}
+	if !slices.Contains(SetSchemes, scheme) {
+		return subst.Ref{}, fmt.Errorf("envFrom %q: scheme %q has no variable sets; envFrom takes %s:<name>",
+			e, scheme, strings.Join(SetSchemes, ":<name> or "))
 	}
 	return subst.Ref{Scheme: scheme, Path: ref}, nil
 }

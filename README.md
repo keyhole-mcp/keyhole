@@ -318,7 +318,7 @@ A `keyhole.json` in the project root lists the MCP servers. Commit it; it holds 
 | `type` | `stdio` (default when `command` is set) or `http` (when `url` is set). |
 | `url`, `headers` | Streamable HTTP server; `headers` values are injected into every request. |
 | `env` | Environment of the child. Overrides `envFrom`. |
-| `envFrom` | List of `op-env:<environment>` entries; imports a whole 1Password Environment. Applied in order, later entries win. |
+| `envFrom` | List of `op-env:<environment>` entries; imports a whole 1Password Environment. Applied in order, later entries win. Other schemes are rejected: `keyring` and `op` hold single values, so use them in `env`. |
 | `cwd` | Working directory; relative paths are relative to the project. Default: the project directory. |
 | `shared` | Share one backend across all projects whose resolved spec (command, args, env, cwd, url, headers) and executable are identical. The default and relative `cwd` resolve per project, so a shared server needs an absolute `cwd`. Default: one backend per project and server. |
 
