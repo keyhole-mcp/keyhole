@@ -1,11 +1,22 @@
-# Fuzzes the ${scheme:ref} parser (FuzzExpand) weekly. CI runs only its seed
-# inputs; new inputs come only from running with -fuzz. A failing input is
-# uploaded as an artifact: add it to internal/subst/testdata/fuzz/FuzzExpand/
-# to reproduce it with `go test ./internal/subst`.
+# Fuzzes the ${scheme:ref} parser (FuzzExpand, FuzzExpandPieces) every three
+# days and on demand. CI runs only their seed inputs; new inputs come only
+# from running with -fuzz.
+#
+# The inputs found so far (the corpus in the Go build cache) are kept in the
+# Actions cache, so each run continues where the last one stopped. A cache
+# entry cannot be overwritten, so each run saves a new one and restores the
+# newest earlier one. GitHub evicts entries unused for 7 days; the three-day
+# schedule (at most 3 days apart; less across some month ends) normally stays
+# inside that. If GitHub drops scheduled runs, the corpus may be evicted and
+# the next run starts again from the seed inputs.
+#
+# A failing input is uploaded as an artifact: commit it to
+# internal/subst/testdata/fuzz/<target>/ with the fix, so that plain
+# `go test ./internal/subst` keeps checking it.
 name: Fuzz
 on:
   schedule:
-    - cron: '17 5 * * 1'
+    - cron: '17 5 */3 * *'
   workflow_dispatch:
 
 permissions:
@@ -19,12 +30,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No setup-go cache: its build cache would also carry a corpus,
+      # separate from the one restored below.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: fuzz FuzzExpand
+          cache: false
+      - name: locate the fuzz corpus
+        id: corpus
+        run: echo "dir=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
+      - name: restore the corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.corpus.outputs.dir }}
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-
+      - name: fuzz
         timeout-minutes: 10
         run: make fuzz FUZZTIME=60s
+      # Also after a failure: the corpus is the inputs found interesting so
+      # far, not the failing one, which go test writes to testdata instead.
+      - name: save the corpus
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.corpus.outputs.dir }}
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
       - name: upload failing inputs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
